@@ -5,7 +5,7 @@
 import {
   classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, extractRfc822Recipients, extractDraftSendInfo, draftSendRecipients,
   collectLabelIds, sheetsApprovalAction, docsApprovalAction, fileApprovalAction, extractDocsDocumentId, extractDriveFileKindId,
-  templateGoogleApiPath, rawApiFamily, extractGoogleErrorReason,
+  templateGoogleApiPath, gmailFormatParam, rawApiFamily, extractGoogleErrorReason,
 } from '../src/app/api/mcp/googleApiPolicy';
 
 let failures = 0;
@@ -716,6 +716,23 @@ expect('settings-denied keeps gmail family (settings-scope demand stays visible)
 expect('batchDelete-denied keeps gmail family',
   rawApiFamily(classifyGoogleApiCall('gmail/v1/users/me/messages/batchDelete', 'POST')),
   (f: string | null) => f === 'gmail');
+
+// proxy_request.endpoint / gmail_format (temporary-key script traffic).
+console.log('proxy_request endpoint + gmail_format:');
+expect('batchModify stays literal (not {id})',
+  templateGoogleApiPath('gmail/v1/users/me/messages/batchModify'),
+  (v: string) => v === 'gmail/v1/users/me/messages/batchModify');
+expect('message get is id-stripped, query dropped',
+  templateGoogleApiPath('gmail/v1/users/me/messages/18c8f2ab91d004a7?format=metadata'),
+  (v: string) => v === 'gmail/v1/users/me/messages/{id}');
+expect('format=metadata kept', gmailFormatParam(new URLSearchParams('format=metadata&metadataHeaders=From')),
+  (v: string | undefined) => v === 'metadata');
+expect('format case-folded', gmailFormatParam(new URLSearchParams('format=FULL')),
+  (v: string | undefined) => v === 'full');
+expect('unknown format value dropped, never echoed', gmailFormatParam(new URLSearchParams('format=someone@example.com')),
+  (v: string | undefined) => v === undefined);
+expect('no format → undefined', gmailFormatParam(new URLSearchParams('q=from:boss')),
+  (v: string | undefined) => v === undefined);
 
 if (failures > 0) {
   console.error(`\n${failures} test(s) FAILED`);

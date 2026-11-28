@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { DRIVE_FILE_KINDS, ACTIVE_DRIVE_FILE_KINDS, kindForMimeType } from '@/lib/driveFileKinds';
 import {
   driveFileKindForPath, extractDriveFileKindId, hasDotSegment, classifyGoogleApiCall, canonicalizeGoogleApiPath,
+  templateGoogleApiPath, gmailFormatParam,
   extractSendRecipients, extractRfc822Recipients, extractDraftSendInfo, draftSendRecipients,
 } from '@/app/api/mcp/googleApiPolicy';
 import { db } from '@/db';
@@ -393,6 +394,11 @@ async function trackedProxyRequest(request: NextRequest, params: { path: string[
   const capture = (extra: Record<string, unknown> = {}) => captureServerEvent(telemetry.clerkUserId ?? 'anonymous-proxy', 'proxy_request', {
     service,
     method: request.method,
+    // Id-stripped `METHOD path` template, same shape as $mcp_tool_call's
+    // raw_api_endpoint, so script traffic (temporary keys) can be split into
+    // list vs get vs batchModify instead of guessed from byte sizes.
+    endpoint: `${request.method} ${templateGoogleApiPath(fullPath)}`,
+    gmail_format: gmailFormatParam(request.nextUrl.searchParams),
     status: response.status,
     outcome,
     duration_ms: Date.now() - started,

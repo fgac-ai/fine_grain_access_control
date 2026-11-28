@@ -3754,3 +3754,32 @@ as everywhere else.
    at the client's permission defaults, not at our egress. A
    `minted_unreported` share that stays high means agents are skipping the
    check; tighten the description.
+
+9. **What scripts actually do** (added 2026-11-28). Temporary keys became
+   the bulk lane, not the large-file lane. From 2026-10-06 to 2026-11-25
+   (production, internal accounts excluded): 45% of mints said
+   `bulk_calls`, Gmail GET was 83% of about 682K temporary-key requests, and
+   only 0.5% of those GETs returned more than 2 MB. Since 2026-11-01 the
+   temporary-key path carried about 450K requests against about 175K MCP tool
+   calls. Until `proxy_request.endpoint` and `gmail_format` shipped, list vs
+   get vs batchModify could only be guessed from `response_bytes` (49% of
+   Gmail GETs were under 2 KB). The split:
+
+   ```sql
+   SELECT properties.endpoint AS endpoint, coalesce(properties.gmail_format, '') AS fmt,
+          count() AS reqs, uniq(person_id) AS people, uniq(properties.temp_key_id) AS keys,
+          round(sum(toFloat(properties.response_bytes)) / 1e6) AS resp_mb
+   FROM events
+   WHERE event = 'proxy_request' AND properties.key_kind = 'temporary'
+     AND properties.environment = 'production' AND timestamp > now() - INTERVAL 7 DAY
+     AND properties.endpoint IS NOT NULL
+   GROUP BY endpoint, fmt ORDER BY reqs DESC LIMIT 30
+   ```
+
+   **Reading it**: if `GET …/messages` (list) plus `GET …/messages/{id}`
+   with `metadata` dominate, agents are triaging inboxes (who sent what).
+   If `full` / `raw` dominate, they are exporting or summarising whole
+   mailboxes. If `POST …/batchModify` / `…/{id}/modify` dominate the POSTs,
+   that is bulk labelling or archiving, not sending. The pricing fake door's
+   Free tier (≤ 50 requests/mo) is off by three or more orders of magnitude
+   for the top users here. Weigh that before fixing the plan's unit.

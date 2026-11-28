@@ -429,6 +429,18 @@ export function templateGoogleApiPath(rawPath: string): string {
   }).join('/');
 }
 
+const GMAIL_FORMATS = new Set(['full', 'metadata', 'minimal', 'raw']);
+
+/**
+ * Gmail's `format` query value (full / metadata / minimal / raw) for the
+ * proxy_request event — API surface, never data, so it is safe to log. Any
+ * other value is dropped rather than echoed.
+ */
+export function gmailFormatParam(params: URLSearchParams): string | undefined {
+  const format = params.get('format')?.toLowerCase();
+  return format && GMAIL_FORMATS.has(format) ? format : undefined;
+}
+
 /**
  * The Google product family a classified raw call belongs to, stamped as
  * `raw_api_family`. Known kinds map to their product; passthrough keeps the
