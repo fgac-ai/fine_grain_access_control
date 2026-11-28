@@ -130,3 +130,19 @@ In the run window:
 - A8's first window carries `large_file_hint_shown: true` on `$mcp_tool_call`;
 - monitoring §7.34 (3) "stranded uploads" lists A6's refused `upload_id`, and A4's
   upload is not listed.
+
+### A11: Script traffic is attributable to an endpoint
+
+Added 2026-11-28 (PR #212). With a temporary key, run a short script that calls
+`GET gmail/v1/users/me/messages?maxResults=3`, then
+`GET gmail/v1/users/me/messages/<id>?format=metadata` and
+`GET gmail/v1/users/me/messages/<id>?format=full` for one returned id, plus one
+Sheets or Drive GET. In the run window:
+- each `proxy_request` row carries `endpoint` as `METHOD template`, with every id
+  replaced by `{id}` (and Sheets ranges by `{range}`): `GET gmail/v1/users/me/messages`,
+  `GET gmail/v1/users/me/messages/{id}`, and so on. No message id, file id, address,
+  or query string appears in the value;
+- the two message reads carry `gmail_format` = `metadata` and `full`, and the list
+  call carries none;
+- a request with `format=<anything else>` (for example an address) records no
+  `gmail_format` at all.
