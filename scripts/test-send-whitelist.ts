@@ -1,6 +1,6 @@
 /**
  * Send-whitelist recipient matching (compileRecipientPattern, checkSendWhitelist,
- * extractToRecipients).
+ * parseToRecipients).
  * Run: npx tsx scripts/test-send-whitelist.ts  (part of `npm run mcp:lint`)
  *
  * An allow rule must match a whole, single address. Read rules stay substring
@@ -12,7 +12,7 @@ process.env.neon__POSTGRES_URL = ['postgres://fixture', 'ep-test-fixture.invalid
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { compileRecipientPattern, compileRulePattern, validateRulePattern } from '../src/lib/rulePatterns';
-import { extractToRecipients } from '../src/app/api/mcp/googleApiPolicy';
+import { parseToRecipients, extractRfc822Recipients } from '../src/app/api/mcp/googleApiPolicy';
 import type { ApplicableRules } from '../src/lib/gmailRules';
 
 let failures = 0;
@@ -64,19 +64,60 @@ async function main() {
 
   console.log('\ngmail_send `to` is checked address by address:');
   const evil = at('x', 'evil.example');
-  const send = (p: string, to: string) => checkSendWhitelist(rules(p), extractToRecipients(to));
+  const send = (p: string, to: string) => checkSendWhitelist(rules(p), parseToRecipients(to).recipients);
   check('one allowed address', send(alice, alice) === null);
   check('display name around an approved address', send(approval(alice), `Alice <${alice}>`) === null);
   check('two allowed addresses', send('*@company.com', `${alice}, ${at('bob', 'company.com')}`) === null);
   for (const p of [alice, '*@company.com', approval(alice)]) {
-    for (const to of [`${evil}, ${alice}`, `${alice}, ${evil}`, `"${alice}" <${evil}>`, `${alice}\r\nBcc: ${evil}`]) {
+    for (const to of [`${evil}, ${alice}`, `${alice}, ${evil}`, `"${alice}" <${evil}>`, `${alice}\r\nBcc: ${evil}`,
+      `${alice}; ${evil}`, `${alice} ${evil}`, `${alice} .collector.example`, `${alice}(x).collector.example`, `<${alice}>.collector.example`,
+      `<@evil.example:${alice}>`, `${alice}\\, ${evil}`, `"a\\" <${alice}>, " <${evil}>`, `(${alice}) ${evil}`, `team: ${alice}, ${evil};`]) {
       check(`${p} refuses ${JSON.stringify(to)}`, send(p, to) !== null);
     }
   }
   check('the denial names the outside address', send(alice, `${alice}, ${evil}`)?.deniedRecipient === evil);
   check('an unreadable recipient refuses the send', send('*', `${alice}, "odd local"@evil.example`)?.code === 'recipients_undetermined');
+  // What was checked is what is sent: the header is rebuilt, never passed on.
+  const sent = (to: string) => parseToRecipients(to).header;
+  check('header keeps a display name', sent(`"Doe, Jane" <${alice}>`) === `"Doe, Jane" <${alice}>`);
+  check('header drops a name holding an address', sent(`"${evil}" <${alice}>`) === alice);
+  check('header drops an encoded-word name', sent(`=?UTF-8?B?eEB5?= <${alice}>`) === alice);
+  check('header lists each checked address', sent(`${alice}; ${at('bob', 'company.com')},`) === `${alice}, ${at('bob', 'company.com')}`);
+  check('an apostrophe address still works', send('*', at("o'brien", 'company.com')) === null);
+  check('an empty `to` is refused', send('*', ' , ')?.code === 'recipients_undetermined');
+
+  console.log('\nraw messages: an address that a reader could join to what follows is unreadable:');
+  for (const tail of [' m', '((x)y)m', ' .collector.example', '(x).collector.example', '\r\n .collector.example']) {
+    check(JSON.stringify(tail), extractRfc822Recipients(`To: ${alice}${tail}\r\n\r\nhi`) === null);
+  }
+  check('ordinary raw recipients still parse',
+    extractRfc822Recipients(`To: Jane D. <${alice}>, ${at('bob', 'company.com')}\r\n\r\nhi`)?.length === 2);
+
+  for (const [value, n] of [
+    [`${alice} (Alice)`, 1], [`"Alice ${alice}" <${alice}>`, 2], [`${alice} <${alice}>`, 2], [`Doe (Sales) <${alice}>,\r\n ${at('bob', 'company.com')}`, 2],
+  ] as const) check(`still parses ${JSON.stringify(value)}`, extractRfc822Recipients(`To: ${value}\r\n\r\nhi`)?.length === n);
+
+  // The fix may only ever narrow. Any address the new matcher allows must have
+  // been allowed by the old one (a literal `+`, which the old one misread, aside).
+  console.log('\nthe new matcher never allows what the old one refused:');
+  let seed = 7;
+  const pick = <T,>(xs: T[]): T => xs[Math.floor((seed = (seed * 48271) % 2147483647) / 2147483647 * xs.length)];
+  const bits = ['a', 'bob', '.', '-', 'company', 'evil', 'com', '@', '*'];
+  const widened: string[] = [];
+  let allowedCount = 0;
+  for (let n = 0; n < 200_000; n++) {
+    const p = Array.from({ length: 1 + n % 6 }, () => pick(bits)).join('');
+    const wild = pick(['a', 'bob', 'evil', '']);
+    const r = pick([p.replace(/\*/g, wild), `x${p}`, `${p}.evil`, at(pick(['a', 'bob']), pick(['company.com', 'evil.com']))]);
+    if (!compileRecipientPattern(p)?.test(r)) continue;
+    allowedCount++;
+    if (!compileRulePattern(p)?.test(r)) widened.push(`${p} -> ${r}`);
+  }
+  check(`no widening in ${allowedCount} allowed pairs${widened[0] ? ` (${widened[0]})` : ''}`, widened.length === 0 && allowedCount > 5_000 && allowedCount < 150_000);
+
   const route = readFileSync(join(__dirname, '../src/app/api/mcp/route.ts'), 'utf8');
   check('no route passes a raw string to the whitelist', !/checkSendWhitelist\(rules, \[/.test(route));
+  check('gmail_send mails the rebuilt header', route.includes('buildTextMessageRaw({ to: parsedTo.header,'));
 
   console.log('\nread rules are still substring matches:');
   check("'Verification Code' matches inside a message",

@@ -79,7 +79,8 @@ const REGEX_ONLY = /[\\^$()[\]{}|?]/;
  *
  * Two pattern forms are stored:
  *  - globs (`*`, `*@acme.com`, `bob+tag@example.com`): everything but `*` is
- *    literal. A leading `@` reads as `*@`, and a leading `.*` as `*`.
+ *    literal. A leading `@` reads as `*@`; a leading `.*` as at least
+ *    one character, which is what it matched before.
  *  - regular expressions, which the user guide allows and one-click approvals
  *    write (`^bob@example\.com$`): kept as regexes, wrapped to match in full.
  *    Escaping these would refuse every recipient already approved by link.
@@ -91,8 +92,9 @@ export function compileRecipientPattern(pattern: string): RegExp | null {
     const check = validateRulePattern(trimmed);
     return check.ok ? new RegExp(`^(?:${check.regex})$`, 'i') : null;
   }
-  const glob = trimmed.replace(/^\.\*/, '*').replace(/^@/, '*@');
-  return new RegExp(`^${glob.replace(/[.+]/g, '\\$&').replace(/\*+/g, '.*')}$`, 'i');
+  const dotStar = trimmed.startsWith('.*');
+  const glob = (dotStar ? trimmed.slice(2) : trimmed).replace(/^@/, dotStar ? '@' : '*@');
+  return new RegExp(`^${dotStar ? '.+' : ''}${glob.replace(/[.+]/g, '\\$&').replace(/\*+/g, '.*')}$`, 'i');
 }
 
 /**

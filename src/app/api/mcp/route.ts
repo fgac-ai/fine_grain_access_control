@@ -67,7 +67,7 @@ import {
 } from '@/lib/denialCopy';
 import { TOOL_DEFS, toolAnnotations, type FgacToolDef } from './toolDefs';
 import {
-  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, extractToRecipients, extractDraftSendInfo, draftSendRecipients,
+  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, parseToRecipients, extractDraftSendInfo, draftSendRecipients,
   fileApprovalAction, parseDriveFileId, driveFileKindForPath,
   templateGoogleApiPath, rawApiFamily, extractGoogleErrorReason,
   RAW_MODIFY_METHODS, isForwardableGoogleMethod, methodDenial,
@@ -3441,14 +3441,15 @@ function registerFgacTools(server: FgacMcpServer) {
 
         // Enforce send whitelist
         const rules = await loadApplicableRules(conn.user.id, resolved.proxyKeyId, resolved.targetEmail);
-        const denial = checkSendWhitelist(rules, extractToRecipients(to));
+        const parsedTo = parseToRecipients(to);
+        const denial = checkSendWhitelist(rules, parsedTo.recipients);
         if (denial) return sendDenialWithLinks(conn, resolved.proxyKeyId, denial);
 
         // RFC 5322 message via src/lib/mimeText.ts: the plain text plus an HTML
         // alternative generated from it, both quoted-printable. Gmail re-folds
         // text-only bodies at ~72 columns on delivery whatever their encoding,
         // so long paragraphs reached phones ragged; the HTML part survives.
-        const raw = buildTextMessageRaw({ to, subject, body });
+        const raw = buildTextMessageRaw({ to: parsedTo.header, subject, body });
 
         const result = await gmailFetch(resolved.token, resolved.targetEmail, 'messages/send', 'POST', JSON.stringify({ raw }));
         if (!result.ok) return errorResult(result.error);

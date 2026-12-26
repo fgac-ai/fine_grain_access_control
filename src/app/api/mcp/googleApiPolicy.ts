@@ -504,6 +504,17 @@ const RECIPIENT_HEADER = /^[ \t]*(?:resent-)?(?:to|cc|bcc)[ \t]*:/i;
 // `bob@example.com`. A double quote may sit directly around it (a display
 // name that repeats the address) only when the quote is itself delimited.
 const ADDRESS = /(?<=(?:^|[\s<>,;:()])"?)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?="?(?:$|[\s<>,;:()]))/g;
+/**
+ * True when spaces or comments touch an address in a way a lenient reader could
+ * join into a different one (`bob@example.com .other.example`,
+ * `x bob@example.com`). Quoted names and `<…>` are not affected.
+ */
+function hasJoinableAddress(value: string): boolean {
+  let v = value.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  for (let i = 0, prev = ''; i < 20 && prev !== v; i++) { prev = v; v = v.replace(/\([^()]*\)/g, ' '); }
+  v = v.replace(/[()]/g, ' ');
+  return /@[A-Za-z0-9.-]+\s+[A-Za-z0-9.-]|[A-Za-z0-9._%+-]\s+[A-Za-z0-9._%+-]+@/.test(v);
+}
 // RFC 2047 encoded-word.
 const ENCODED_WORD = /=\?[^?\s]+\?([BbQq])\?([^?\s]*)\?=/g;
 
@@ -536,6 +547,7 @@ export function extractRfc822Recipients(message: string): string[] | null {
     const value = line.slice(header[0].length);
     const found = value.match(ADDRESS) ?? [];
     if (AT_SIGN.test(value.replace(ADDRESS, ' '))) return null;
+    if (hasJoinableAddress(value)) return null;
     for (const [, enc, text] of value.matchAll(ENCODED_WORD)) {
       if (AT_SIGN.test(decodeEncodedWord(enc, text))) return null;
     }
@@ -544,14 +556,35 @@ export function extractRfc822Recipients(message: string): string[] | null {
   return recipients.length > 0 ? recipients : null;
 }
 
+/** One entry of a `to` list: `addr`, `Name <addr>` or `"Name" <addr>`, then a
+ * separator or the end. Sticky: the whole string must be made of these. */
+const TO_ADDR = String.raw`[A-Za-z0-9._%+'&/=!#~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`;
+const TO_ENTRY = String.raw`[ \t]*(?:(?:"((?:[^"\\]|\\.)*)"|([^"<>,;:@()\\]*))[ \t]*<[ \t]*(${TO_ADDR})[ \t]*>|(${TO_ADDR}))[ \t]*(?:[,;][ \t,;]*|$)`;
+
 /**
- * Recipients of the typed gmail_send tool's `to` argument. It is free text that
- * lands in the To header, so two comma-separated addresses are both mailed: parse it exactly as
- * the header it becomes (headerValue, as buildTextMessage writes it) and check
- * each address. Null when any part cannot be read.
+ * Parse the typed gmail_send tool's `to` argument, which is free text: two
+ * comma-separated addresses are both mailed, so each must be checked.
+ *
+ * `header` is rebuilt from the parsed entries and is what must be SENT. The
+ * caller's text never reaches Gmail, so FGAC and Gmail cannot read two
+ * different recipients out of it. No recipients (the whitelist check then
+ * refuses) when any part is not a plain address; a display name that could be
+ * misread is dropped.
  */
-export function extractToRecipients(to: string): string[] | null {
-  return extractRfc822Recipients(`To: ${headerValue(to)}`);
+export function parseToRecipients(to: string): { recipients: string[]; header: string } {
+  const text = headerValue(to);
+  const entry = new RegExp(TO_ENTRY, 'y');
+  const recipients: string[] = [];
+  const parts: string[] = [];
+  while (entry.lastIndex < text.length) {
+    const m = entry.exec(text);
+    if (!m) return { recipients: [], header: '' };
+    const address = m[3] ?? m[4];
+    const name = (m[1] ?? m[2] ?? '').trim();
+    recipients.push(address);
+    parts.push(name && !/["\\<>@＠﹫]|=\?/.test(name) ? `"${name}" <${address}>` : address);
+  }
+  return { recipients, header: parts.join(', ') };
 }
 
 function decodeEncodedWord(encoding: string, text: string): string {
