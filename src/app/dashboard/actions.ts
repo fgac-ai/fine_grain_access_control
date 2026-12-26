@@ -1002,10 +1002,12 @@ export async function applyRecommendedSecurityRules() {
       // Alert WORDING, not the bare word: rules read whole decoded bodies, and
       // newsletters and fraud tips say "sign-in" too ("backup sign-in
       // options"). Spaced "sign in" stays out (business prose, support case
-      // 2026-09-03). The last branch keeps one-time login URLs blocked
-      // (/sign-in/token…). No `*` here: patterns are globs first, so `\S*`
+      // 2026-09-03). `\s+`, not a space: plain-text bodies arrive
+      // wrapped, so an alert can break mid-phrase. The last branch keeps
+      // one-time login URLs blocked: a named token, a 20+ character id, or a
+      // UUID after /sign-in. No `*` here: patterns are globs first, so `\S*`
       // would become `\S.*`. Stored rows follow via migration 0024.
-      regexPattern: "(new|unusual|suspicious|unrecognized|unknown|unexpected|recent|failed|blocked|prevented|successful) sign-in|sign-in (attempt|alert|activity|notification|detected|details|was |from |on |to your|link|code|request)|sign-in\\S+(token|code|key)"
+      regexPattern: "(new|unusual|suspicious|unrecognized|unknown|unexpected|recent|failed|blocked|prevented|successful|device|one-time)\\s+sign-in|sign-in\\s+(attempt|alert|activity|notification|detected|details|verification|was\\s|from\\s|on\\s|to\\s+your|link|code|request)|sign-in\\S+(token|ticket|code|key|\\w{20}|[\\da-f]{8}-[\\da-f]{4}-)"
     },
     {
       userId: dbUser.id,

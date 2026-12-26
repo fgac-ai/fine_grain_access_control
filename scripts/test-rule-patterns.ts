@@ -171,6 +171,13 @@ function main() {
     'Sign-in attempt was blocked',
     'Your sign-in code is 123456',
     'https://portal.example.com/sign-in/token#abc123', // one-time login link
+    // Wrapped plain text and unlabelled link tokens: the bare word caught these.
+    'We noticed a new\r\nsign-in on your account',
+    'We noticed a sign-in\nto  your account',
+    'Was it you? New device sign-in',
+    'https://app.example.com/sign-in/9f8Kd02mZqLx71TbVn45Rs',
+    'https://app.example.com/sign-in?__clerk_ticket=abc',
+    'https://app.example.com/sign-in/3f2b8c1e-77aa-4c0d-9b1e-1234567890ab',
   ];
   const BUSINESS = [
     'Please sign in to the portal to submit your timesheet',
@@ -183,6 +190,7 @@ function main() {
     'Open Settings, tap Sign-In & Security, tap Change Password',
     'Please bring the sign-in sheet to the front desk',
     'View your statement: https://app.example.com/sign-in?next=/billing',
+    'Read https://help.example.com/sign-in-options-for-your-team-account',
   ];
   for (const s of ALERTS) check(`seed blocks alert: ${JSON.stringify(s)}`, tightened.test(s));
   for (const s of BUSINESS) {
