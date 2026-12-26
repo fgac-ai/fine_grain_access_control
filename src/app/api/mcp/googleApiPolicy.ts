@@ -19,6 +19,7 @@
  */
 
 import { DRIVE_FILE_KINDS, ACTIVE_DRIVE_FILE_KINDS, type DriveFileKind } from '../../../lib/driveFileKinds';
+import { headerValue } from '../../../lib/mimeText';
 import { fileApprovalActionFor, type ApprovalAction } from '../../../lib/approvalLinks';
 
 export type RawCallClass =
@@ -541,6 +542,16 @@ export function extractRfc822Recipients(message: string): string[] | null {
     recipients.push(...found);
   }
   return recipients.length > 0 ? recipients : null;
+}
+
+/**
+ * Recipients of the typed gmail_send tool's `to` argument. It is free text that
+ * lands in the To header, so two comma-separated addresses are both mailed: parse it exactly as
+ * the header it becomes (headerValue, as buildTextMessage writes it) and check
+ * each address. Null when any part cannot be read.
+ */
+export function extractToRecipients(to: string): string[] | null {
+  return extractRfc822Recipients(`To: ${headerValue(to)}`);
 }
 
 function decodeEncodedWord(encoding: string, text: string): string {

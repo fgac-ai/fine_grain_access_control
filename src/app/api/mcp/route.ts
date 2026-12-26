@@ -67,7 +67,7 @@ import {
 } from '@/lib/denialCopy';
 import { TOOL_DEFS, toolAnnotations, type FgacToolDef } from './toolDefs';
 import {
-  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, extractDraftSendInfo, draftSendRecipients,
+  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, extractToRecipients, extractDraftSendInfo, draftSendRecipients,
   fileApprovalAction, parseDriveFileId, driveFileKindForPath,
   templateGoogleApiPath, rawApiFamily, extractGoogleErrorReason,
   RAW_MODIFY_METHODS, isForwardableGoogleMethod, methodDenial,
@@ -3441,7 +3441,7 @@ function registerFgacTools(server: FgacMcpServer) {
 
         // Enforce send whitelist
         const rules = await loadApplicableRules(conn.user.id, resolved.proxyKeyId, resolved.targetEmail);
-        const denial = checkSendWhitelist(rules, [to]);
+        const denial = checkSendWhitelist(rules, extractToRecipients(to));
         if (denial) return sendDenialWithLinks(conn, resolved.proxyKeyId, denial);
 
         // RFC 5322 message via src/lib/mimeText.ts: the plain text plus an HTML

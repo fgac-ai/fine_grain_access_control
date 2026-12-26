@@ -63,6 +63,38 @@ export function compileRulePattern(pattern: string, flags = 'i'): RegExp | null 
   return check.ok ? new RegExp(check.regex, flags) : null;
 }
 
+/** Characters no address FGAC accepts can hold (googleApiPolicy ADDRESS), so
+ * their presence means the owner wrote a real regular expression. `.`, `+` and
+ * `-` are ordinary address characters and do not count. */
+const REGEX_ONLY = /[\\^$()[\]{}|?]/;
+
+/**
+ * The matcher for ONE recipient address against a `send_whitelist` pattern.
+ *
+ * An allow rule must match the WHOLE address. Read rules search for a phrase
+ * inside a message, so compileRulePattern is a substring test on purpose; used
+ * on recipients, it let an entry for one address also admit longer addresses
+ * that merely contain it. Never use compileRulePattern for an allow decision,
+ * and never anchor it: that would switch every content read rule off.
+ *
+ * Two pattern forms are stored:
+ *  - globs (`*`, `*@acme.com`, `bob+tag@example.com`): everything but `*` is
+ *    literal. A leading `@` reads as `*@`, and a leading `.*` as `*`.
+ *  - regular expressions, which the user guide allows and one-click approvals
+ *    write (`^bob@example\.com$`): kept as regexes, wrapped to match in full.
+ *    Escaping these would refuse every recipient already approved by link.
+ */
+export function compileRecipientPattern(pattern: string): RegExp | null {
+  const trimmed = pattern.trim();
+  if (!trimmed) return null;
+  if (REGEX_ONLY.test(trimmed)) {
+    const check = validateRulePattern(trimmed);
+    return check.ok ? new RegExp(`^(?:${check.regex})$`, 'i') : null;
+  }
+  const glob = trimmed.replace(/^\.\*/, '*').replace(/^@/, '*@');
+  return new RegExp(`^${glob.replace(/[.+]/g, '\\$&').replace(/\*+/g, '.*')}$`, 'i');
+}
+
 /**
  * Guard for writers that bypass the dashboard form (`grantSendToAnyone`, the
  * recommended-security-rules seed). Storing a pattern the form would reject
