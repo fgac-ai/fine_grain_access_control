@@ -146,29 +146,53 @@ function main() {
   console.log('\n"Block Sign In Alerts": legacy pattern vs the template seed:');
   const root = join(__dirname, '..');
   const actionsSrc = readFileSync(join(root, 'src/app/dashboard/actions.ts'), 'utf8');
-  const seed = actionsSrc.match(/ruleName: "Block Sign In Alerts",[\s\S]*?regexPattern: "([^"]+)"/)?.[1];
-  const migration = readFileSync(
-    join(root, 'src/db/migrations/0023_tighten_legacy_sign_in_template_rule.sql'), 'utf8');
+  const seedSource = actionsSrc.match(/ruleName: "Block Sign In Alerts",[\s\S]*?regexPattern: ("(?:[^"\\]|\\.)+")/)?.[1];
+  const seed = seedSource ? JSON.parse(seedSource) as string : undefined;
+  const readMigration = (f: string) => readFileSync(join(root, 'src/db/migrations', f), 'utf8');
+  const m23 = readMigration('0023_tighten_legacy_sign_in_template_rule.sql');
+  const m24 = readMigration('0024_sign_in_template_rule_alerts_only.sql');
   check('template seed is found in actions.ts', !!seed);
-  check(`migration 0023 rewrites to the template seed (${JSON.stringify(seed)})`,
-    !!seed && migration.includes(`SET "regex_pattern" = '${seed}'`));
-  check('migration 0023 only touches the exact legacy pattern',
-    migration.includes(`"regex_pattern" = 'Sign In'`));
+  // The chain: 'Sign In' → 0023 → 'sign-in' → 0024 → today's seed.
+  check("0023 moves the legacy 'Sign In' to 'sign-in'",
+    m23.includes(`"regex_pattern" = 'Sign In'`) && m23.includes(`SET "regex_pattern" = 'sign-in'`));
+  check("0024 moves 'sign-in' to exactly the template seed",
+    !!seed && m24.includes(`SET "regex_pattern" = '${seed}'`) && m24.includes(`AND "regex_pattern" = 'sign-in'`));
+  check('the seed can be stored and compiled', !!seed && validateRulePattern(seed).ok);
 
   const legacy = compileRulePattern('Sign In')!;
-  const tightened = compileRulePattern(seed ?? 'sign-in')!;
+  const tightened = compileRulePattern(seed ?? '')!;
   const ALERTS = [
     'Security alert: New sign-in to your account',
     'Unusual sign-in activity',
     'New sign-in on Mac',
+    'A new sign-in on Windows',
+    'We noticed a sign-in to your account from a device we do not recognize',
+    'New sign-in to Luma',
+    'Sign-in attempt was blocked',
+    'Your sign-in code is 123456',
+    'https://portal.example.com/sign-in/token#abc123', // one-time login link
   ];
   const BUSINESS = [
     'Please sign in to the portal to submit your timesheet',
     'Sign in to view your invoice',
   ];
+  // Ordinary mail the bare 'sign-in' refused (2026-12-25).
+  const MENTIONS = [
+    'Accounts get two backup sign-in options in Account Security',
+    'Auth for sign-in and Postgres for storage',
+    'Open Settings, tap Sign-In & Security, tap Change Password',
+    'Please bring the sign-in sheet to the front desk',
+    'View your statement: https://app.example.com/sign-in?next=/billing',
+  ];
   for (const s of ALERTS) check(`seed blocks alert: ${JSON.stringify(s)}`, tightened.test(s));
   for (const s of BUSINESS) {
     check(`legacy pattern over-blocks: ${JSON.stringify(s)}`, legacy.test(s));
+    check(`seed lets through: ${JSON.stringify(s)}`, !tightened.test(s));
+  }
+
+  const bareWord = compileRulePattern('sign-in')!;
+  for (const s of MENTIONS) {
+    check(`bare 'sign-in' over-blocks: ${JSON.stringify(s)}`, bareWord.test(s));
     check(`seed lets through: ${JSON.stringify(s)}`, !tightened.test(s));
   }
 
