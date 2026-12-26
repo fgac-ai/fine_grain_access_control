@@ -26,3 +26,13 @@ It did find gaps and regressions, fixed here.
 A one-off run of 200,000 generated pairs (88,217 allowed) found none that the
 old matcher refused; the suite keeps a 10,000-pair version. Python's parser read
 every header `gmail_send` would send as exactly the addresses checked.
+
+## Live QA (local build, real mail between the two QA accounts)
+
+- `3b025a6`: send whitelist A1-A6, plus look-alike, list, display-name, Bcc,
+  approval, draft and REST cases all pass. No refused message was delivered.
+- `ff22485`: A1-A3 and nine checks of the changed paths pass, including a
+  resumable upload with a full-width at-sign. A4-A6 were not repeated.
+- One `get_my_permissions` call hung for over 2.5 minutes on the dev server and
+  answered in 7.5 s on retry. The server log shows no error; cause unknown.
+- Not run on a Vercel preview, because the branch is unpushed.
