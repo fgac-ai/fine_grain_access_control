@@ -794,6 +794,9 @@ async function sendDenialWithLinks(
 ) {
   const lines = [denial.message];
   addToolCallProps({ denial_code: denial.code });
+  // Unreadable recipients are fixed by the caller, not by a grant: a "send to
+  // anyone" link here would widen the profile and the retry would still fail.
+  if (denial.code === 'recipients_undetermined') return textResult(denial.message);
   // Mint events are buffered until the email outcome is known (they carry
   // notify_status); the catch below flushes whatever was minted before a
   // failure so a shown link is never missing from the funnel.
@@ -3442,6 +3445,10 @@ function registerFgacTools(server: FgacMcpServer) {
         // Enforce send whitelist
         const rules = await loadApplicableRules(conn.user.id, resolved.proxyKeyId, resolved.targetEmail);
         const parsedTo = parseToRecipients(to);
+        if (parsedTo.recipients.length === 0) {
+          addToolCallProps({ denial_code: 'recipients_undetermined' });
+          return textResult('🚫 Could not read every address in `to`, so nothing was sent. Pass plain addresses separated by commas (name@example.com, or Name <name@example.com>), then retry. No approval is needed for this.');
+        }
         const denial = checkSendWhitelist(rules, parsedTo.recipients);
         if (denial) return sendDenialWithLinks(conn, resolved.proxyKeyId, denial);
 

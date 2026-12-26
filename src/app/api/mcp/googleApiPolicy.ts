@@ -505,15 +505,27 @@ const RECIPIENT_HEADER = /^[ \t]*(?:resent-)?(?:to|cc|bcc)[ \t]*:/i;
 // name that repeats the address) only when the quote is itself delimited.
 const ADDRESS = /(?<=(?:^|[\s<>,;:()])"?)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?="?(?:$|[\s<>,;:()]))/g;
 /**
- * True when spaces or comments touch an address in a way a lenient reader could
- * join into a different one (`bob@example.com .other.example`,
- * `x bob@example.com`). Quoted names and `<…>` are not affected.
+ * True when a recipient header could be read as a different address than the
+ * ones ADDRESS finds: spaces, comments or a quoted word touching an address
+ * (`bob@example.com .other.example`, `x bob@example.com`), or a quote or
+ * comment that never closes. One left-to-right pass, because a quote inside a
+ * comment is not a quote, nor a parenthesis inside a quote a comment.
  */
 function hasJoinableAddress(value: string): boolean {
-  let v = value.replace(/"(?:[^"\\]|\\.)*"/g, '""');
-  for (let i = 0, prev = ''; i < 20 && prev !== v; i++) { prev = v; v = v.replace(/\([^()]*\)/g, ' '); }
-  v = v.replace(/[()]/g, ' ');
-  return /@[A-Za-z0-9.-]+\s+[A-Za-z0-9.-]|[A-Za-z0-9._%+-]\s+[A-Za-z0-9._%+-]+@/.test(v);
+  let skeleton = '';
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (c === '\\') { i++; if (!quoted && depth === 0) skeleton += '\\'; continue; }
+    if (quoted) { if (c === '"') { quoted = false; skeleton += '"'; } continue; }
+    if (depth > 0) { if (c === '(') depth++; else if (c === ')') depth--; continue; }
+    if (c === '"') quoted = true;
+    else if (c === '(') { depth = 1; skeleton += ' '; }
+    else skeleton += c === ')' ? ' ' : c;
+  }
+  if (quoted || depth > 0) return true;
+  return /@[A-Za-z0-9.-]+\s+[A-Za-z0-9."\\-]|[A-Za-z0-9._%+"\\-]\s+[A-Za-z0-9._%+-]+@/.test(skeleton);
 }
 // RFC 2047 encoded-word.
 const ENCODED_WORD = /=\?[^?\s]+\?([BbQq])\?([^?\s]*)\?=/g;
@@ -558,8 +570,8 @@ export function extractRfc822Recipients(message: string): string[] | null {
 
 /** One entry of a `to` list: `addr`, `Name <addr>` or `"Name" <addr>`, then a
  * separator or the end. Sticky: the whole string must be made of these. */
-const TO_ADDR = String.raw`[A-Za-z0-9._%+'&/=!#~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`;
-const TO_ENTRY = String.raw`[ \t]*(?:(?:"((?:[^"\\]|\\.)*)"|([^"<>,;:@()\\]*))[ \t]*<[ \t]*(${TO_ADDR})[ \t]*>|(${TO_ADDR}))[ \t]*(?:[,;][ \t,;]*|$)`;
+const TO_ADDR = String.raw`[A-Za-z0-9._%+'&/=!#~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]+)`;
+const TO_ENTRY = String.raw` ?(?:(?:"((?:[^"\\]|\\.)*)"|([^"<>,;:\\]*)) ?< ?(${TO_ADDR}) ?>|(${TO_ADDR})) ?(?:[,;][ ,;]*|$)`;
 
 /**
  * Parse the typed gmail_send tool's `to` argument, which is free text: two
@@ -568,11 +580,11 @@ const TO_ENTRY = String.raw`[ \t]*(?:(?:"((?:[^"\\]|\\.)*)"|([^"<>,;:@()\\]*))[ 
  * `header` is rebuilt from the parsed entries and is what must be SENT. The
  * caller's text never reaches Gmail, so FGAC and Gmail cannot read two
  * different recipients out of it. No recipients (the whitelist check then
- * refuses) when any part is not a plain address; a display name that could be
- * misread is dropped.
+ * refuses) when any part is not a plain address, or when a display name holds
+ * an address other than its own. A name that could be misread is dropped.
  */
 export function parseToRecipients(to: string): { recipients: string[]; header: string } {
-  const text = headerValue(to);
+  const text = headerValue(to).replace(/\s+/g, ' ');
   const entry = new RegExp(TO_ENTRY, 'y');
   const recipients: string[] = [];
   const parts: string[] = [];
@@ -581,6 +593,7 @@ export function parseToRecipients(to: string): { recipients: string[]; header: s
     if (!m) return { recipients: [], header: '' };
     const address = m[3] ?? m[4];
     const name = (m[1] ?? m[2] ?? '').trim();
+    if (AT_SIGN.test(name) && name.toLowerCase() !== address.toLowerCase()) return { recipients: [], header: '' };
     recipients.push(address);
     parts.push(name && !/["\\<>@＠﹫]|=\?/.test(name) ? `"${name}" <${address}>` : address);
   }

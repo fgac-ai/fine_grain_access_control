@@ -79,8 +79,8 @@ const REGEX_ONLY = /[\\^$()[\]{}|?]/;
  *
  * Two pattern forms are stored:
  *  - globs (`*`, `*@acme.com`, `bob+tag@example.com`): everything but `*` is
- *    literal. A leading `@` reads as `*@`; a leading `.*` as at least
- *    one character, which is what it matched before.
+ *    literal. A leading `@` reads as `*@`. `.*` and `.+` read as at least
+ *    one character, as they always did (`.+@acme.com`, `bob.*@acme.com`).
  *  - regular expressions, which the user guide allows and one-click approvals
  *    write (`^bob@example\.com$`): kept as regexes, wrapped to match in full.
  *    Escaping these would refuse every recipient already approved by link.
@@ -88,13 +88,29 @@ const REGEX_ONLY = /[\\^$()[\]{}|?]/;
 export function compileRecipientPattern(pattern: string): RegExp | null {
   const trimmed = pattern.trim();
   if (!trimmed) return null;
+  const check = validateRulePattern(trimmed);
+  if (!check.ok) return null;
   if (REGEX_ONLY.test(trimmed)) {
-    const check = validateRulePattern(trimmed);
-    return check.ok ? new RegExp(`^(?:${check.regex})$`, 'i') : null;
+    const list = approvedAddressList(trimmed);
+    return new RegExp(`^(?:${list ? list.join('|') : check.regex})$`, 'i');
   }
-  const dotStar = trimmed.startsWith('.*');
-  const glob = (dotStar ? trimmed.slice(2) : trimmed).replace(/^@/, dotStar ? '@' : '*@');
-  return new RegExp(`^${dotStar ? '.+' : ''}${glob.replace(/[.+]/g, '\\$&').replace(/\*+/g, '.*')}$`, 'i');
+  const body = trimmed.replace(/^@/, '*@').split(/(\.\*|\.\+|\*+)/)
+    .map((part, i) => (i % 2 === 0 ? part.replace(/[.+]/g, '\\$&') : part[0] === '.' ? '.+' : '.*'))
+    .join('');
+  return new RegExp(`^${body}$`, 'i');
+}
+
+/**
+ * Until 2026-12 an approval link stored the caller's whole `to` text, so an
+ * owner who approved "a, b" or "Name <a>" holds one escaped, anchored string.
+ * Recipients are now checked one at a time: read it as the addresses it names.
+ * Null for anything else, which stays an ordinary regular expression.
+ */
+function approvedAddressList(pattern: string): string[] | null {
+  if (!/^\^[^,<]*[,<].*\$$/.test(pattern)) return null;
+  const items = pattern.slice(1, -1).split(/ *, */)
+    .map(s => /^(?:[^<>@\\^$()|*]*<)?((?:[A-Za-z0-9_%-]|\\[.+])+@(?:[A-Za-z0-9-]|\\\.)+)>?$/.exec(s)?.[1]);
+  return items.every((s): s is string => !!s) ? items : null;
 }
 
 /**
