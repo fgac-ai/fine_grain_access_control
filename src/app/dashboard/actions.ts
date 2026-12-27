@@ -15,6 +15,7 @@ import { slugifyProfileLabel } from "@/lib/profileSlugs";
 import type { ApprovalSearchParams, ApprovalPayload } from "@/lib/approvalLinks";
 import { DRIVE_FILE_KINDS, ACTIVE_DRIVE_FILE_KINDS, kindForService, kindForActionType, kindForApprovalAction, type DriveFileKind } from "@/lib/driveFileKinds";
 import { grantActiveForApproval } from "@/lib/approvalGrantState";
+import { driveSettingBelow } from "@/lib/driveTreeUse";
 import { maskEmail } from "@/lib/maskEmail";
 import { isDelegateTarget, type DelegationVia } from "@/lib/secondAccount";
 import * as jose from "jose";
@@ -1297,6 +1298,11 @@ async function applyFileGrantApproval(opts: {
     ({ ok: true, description, grantedFile: { kind, fileId: grantedId } });
 
   const insertFileRule = async (id: string, name: string | null) => {
+    // A setting the owner made on this file in the Drive card outranks per-file
+    // rules, so approving more than it allows has to raise it.
+    if (await driveSettingBelow(dbUser.id, key.id, id, readWrite ? "write" : "read")) {
+      await setDriveNodeAccess(key.id, { id, name: name || id, kind: "file" }, readWrite ? "write" : "read");
+    }
     const [rule] = await db.insert(accessRules).values({
       userId: dbUser.id,
       ruleName: `${readWrite ? "Read & Write" : "Read Only"}: ${name || id}`,

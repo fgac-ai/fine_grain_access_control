@@ -12,7 +12,7 @@
  *   - READERS inspect a token's scopes (tokeninfo) — allowed anywhere listed.
  *   - REQUESTERS hand the scope to a Google authorization (Clerk reauthorize /
  *     createExternalAccount / UserButton additionalOAuthScopes) — allowed only
- *     in the two flag-gated components, whose gating is asserted below.
+ *     in the flag-gated components, whose gating is asserted below.
  */
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
@@ -41,6 +41,7 @@ const READERS = new Set([
 const REQUESTERS = new Set([
   'src/app/NavUserButton.tsx',
   'src/app/dashboard/EnableDriveAccessCard.tsx',
+  'src/app/dashboard/approve/RestoreDrivePanel.tsx', // shown only for driveScopeLost, set behind the flag in approve/page.tsx
 ]);
 const REQUEST_MARKERS = ['startGoogleReconnect(', 'additionalOAuthScopes', 'reauthorize(', 'createExternalAccount('];
 
