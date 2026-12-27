@@ -37,6 +37,8 @@ check('a file with no known folder is still shown', show([n('orphan')], ['orphan
 check('a removed setting drops the row and its folders', show([n('deck', 'file', my, work)], []) === '');
 check('a collapsed folder hides what is inside', show([n('deck', 'file', my, work)], ['deck'], ['work']) === 'my+ >work+');
 check('a path that loops ends', show([n('a', 'folder', n('b', 'folder'), n('a', 'folder'))], ['a']) === 'b+ >a+');
+const nested = settingTreeRows(roots, [n('deck', 'file', my, work, plans)], id => id === 'deck', new Set());
+check('a folder on the way keeps its own path', nested.find(r => r.node.id === 'plans')?.node.path?.map(p => p.id).join() === 'my,work');
 const many = Array.from({ length: 300 }, (_, i) => n(`f${i}`, 'file', my));
 check('300 files in one folder all show', settingTreeRows(roots, many, () => true, new Set()).length === 303);
 

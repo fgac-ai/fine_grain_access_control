@@ -32,6 +32,7 @@ type View = { mode: 'tree' } | { mode: 'folder'; folder: Node } | { mode: 'searc
 const LOAD_STEP = 1000;
 /** Ids per /api/drive/nodes call; the route's own limit. */
 const LOOK_UP_BATCH = 25;
+const DRIVE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 const QUICK_OPTIONS: { value: DriveDefault; title: string; body: string; isDefault?: boolean }[] = [
   { value: 'read', title: 'Read everything', isDefault: true, body: 'The agent can read any file you can. To narrow it, set My Drive, Shared with me or a Shared drive below.' },
@@ -117,6 +118,10 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
   const [nextPages, setNextPages] = useState<Map<string, string>>(new Map());
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // What is loading or loaded right now. Refs, not state: a caller holding an
+  // older render must not start a second load of the same folder.
+  const loadingNow = useRef<Set<string>>(new Set());
+  const loadedOnce = useRef<Set<string>>(new Set());
   // Ancestors of every node the card has seen, nearest first.
   const chains = useRef<Map<string, LineageNode[]>>(new Map());
   const [view, setView] = useState<View>({ mode: 'tree' });
@@ -149,7 +154,8 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
   }, [settings]);
 
   const loadChildren = useCallback(async (parent: Node, more = false) => {
-    if (loadingIds.has(parent.id) || (children.has(parent.id) && !more)) return;
+    if (loadingNow.current.has(parent.id) || (loadedOnce.current.has(parent.id) && !more)) return;
+    loadingNow.current.add(parent.id);
     setLoadingIds(prev => new Set(prev).add(parent.id));
     try {
       let pageToken = more ? nextPages.get(parent.id) : undefined;
@@ -162,6 +168,7 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
         const nodes: Node[] = data.nodes ?? [];
         const parentChain = [{ id: parent.id, name: parent.name, kind: parent.kind }, ...(chains.current.get(parent.id) ?? [])];
         for (const n of nodes) chains.current.set(n.id, parentChain);
+        loadedOnce.current.add(parent.id);
         const first = !pageToken;
         setChildren(prev => {
           const before = first ? [] : prev.get(parent.id) ?? [];
@@ -176,9 +183,10 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
     } catch (err) {
       setError(`Could not load "${parent.name}": ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      loadingNow.current.delete(parent.id);
       setLoadingIds(prev => { const next = new Set(prev); next.delete(parent.id); return next; });
     }
-  }, [children, loadingIds, nextPages]);
+  }, [nextPages]);
 
   // Roots, then My Drive open.
   useEffect(() => {
@@ -211,14 +219,15 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
     () => (overridesOnly ? [...settings.keys()].filter(id => !lookedUp.has(id) && !roots.some(r => r.id === id)) : []),
     [overridesOnly, settings, lookedUp, roots],
   );
+  const lookingUp = useRef(false);
   useEffect(() => {
-    if (roots.length === 0 || toLookUp.length === 0) return;
-    let cancelled = false;
+    if (roots.length === 0 || toLookUp.length === 0 || lookingUp.current) return;
+    lookingUp.current = true;
     const batch = toLookUp.slice(0, LOOK_UP_BATCH);
+    const answers = new Map<string, Node | 'unavailable' | 'failed'>(batch.map(id => [id, DRIVE_ID.test(id) ? 'failed' : 'unavailable']));
     (async () => {
-      const answers = new Map<string, Node | 'unavailable' | 'failed'>(batch.map(id => [id, 'failed']));
       try {
-        const res = await fetch(`/api/drive/nodes?ids=${batch.map(encodeURIComponent).join(',')}`);
+        const res = await fetch(`/api/drive/nodes?ids=${batch.filter(id => DRIVE_ID.test(id)).join(',')}`);
         const data = await res.json();
         if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
         for (const id of data.unavailable ?? []) answers.set(id, 'unavailable');
@@ -226,16 +235,15 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
       } catch (err) {
         console.error('[drive-card] setting lookup failed:', err);
       }
-      if (cancelled) return;
       for (const n of answers.values()) {
         if (typeof n === 'string') continue;
         const up = (n.path ?? []).slice().reverse(); // nearest first
         chains.current.set(n.id, up);
         up.forEach((a, i) => { if (!chains.current.has(a.id)) chains.current.set(a.id, up.slice(i + 1)); });
       }
+      lookingUp.current = false;
       setLookedUp(prev => new Map([...prev, ...answers]));
     })();
-    return () => { cancelled = true; };
   }, [toLookUp, roots]);
 
   // Search, debounced.
@@ -270,14 +278,12 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
       setFilterCollapsed(prev => { const next = new Set(prev); if (!next.delete(node.id)) next.add(node.id); return next; });
       return;
     }
-    setExpanded(prev => {
-      const next = new Set(prev);
-      if (next.has(node.id)) next.delete(node.id); else { next.add(node.id); void loadChildren(node); }
-      return next;
-    });
+    if (!expanded.has(node.id)) void loadChildren(node);
+    setExpanded(prev => { const next = new Set(prev); if (!next.delete(node.id)) next.add(node.id); return next; });
   };
 
   const openFolder = (node: Node) => {
+    if (node.path) chains.current.set(node.id, node.path.slice().reverse());
     setQuery('');
     setResults(null);
     setView({ mode: 'folder', folder: node });
@@ -302,6 +308,7 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
     for (const a of ancestors) open.add(a.id);
     if (isContainer(node)) open.add(node.id);
     setExpanded(open);
+    setFilterCollapsed(prev => new Set([...prev].filter(id => !open.has(id))));
     // Load each level that is not loaded yet, top down.
     (async () => {
       for (let i = 0; i < ancestors.length; i++) {
@@ -562,7 +569,7 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
           if (more) {
             const busy = loadingIds.has(node.id);
             return (
-              <div key={`${node.id}-more`} className="border-b border-border/60 bg-card px-5 py-2.5 text-xs text-muted-foreground" style={{ paddingLeft: 48 + depth * 22 }}>
+              <div key={`${node.id}-${depth}-more`} className="border-b border-border/60 bg-card px-5 py-2.5 text-xs text-muted-foreground" style={{ paddingLeft: 48 + depth * 22 }}>
                 {(children.get(node.id) ?? []).length.toLocaleString()} items loaded so far.{' '}
                 {busy ? 'Loading more…' : <button type="button" onClick={() => loadChildren(node, true)} className="font-semibold text-primary hover:underline">Load more from {node.name}</button>}
               </div>

@@ -37,7 +37,10 @@ export function settingTreeRows<N extends PlacedNode>(
   const inside = new Map<string, Set<string>>();
   const topIds = new Set<string>(roots.map(r => r.id));
   const kept = found.filter(n => hasSetting(n.id));
-  for (const n of kept) for (const a of n.path ?? []) nodes.set(a.id, { id: a.id, name: a.name, kind: a.kind } as N);
+  for (const n of kept) {
+    // Each folder keeps its own path, which is what its access is worked out from.
+    (n.path ?? []).forEach((a, i, path) => nodes.set(a.id, { id: a.id, name: a.name, kind: a.kind, path: path.slice(0, i) } as N));
+  }
   // The looked-up and root nodes carry more detail than a path entry does.
   for (const n of [...kept, ...roots]) nodes.set(n.id, n);
   for (const n of kept) {
