@@ -1430,7 +1430,8 @@ async function applyFileGrantApproval(opts: {
   if (lower === "read" && grant.state !== "ok") {
     return { ok: false, retryable: true, reason: `Google did not confirm this ${short} just now, so nothing changed. Try again in a moment; this link is still valid.` };
   }
-  await insertFileRule(fileId, p.resourceName || null);
+  // Google's own title when it gave one, so the rule never shows a raw id.
+  await insertFileRule(fileId, (grant.state === "ok" && grant.title) || p.resourceName || null);
   captureServerEvent(dbUser.clerkUserId, verificationEvent, {
     result: grant.state,
     via: "magic_link",
