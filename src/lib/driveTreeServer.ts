@@ -17,7 +17,7 @@ import { kindForMimeType } from '@/lib/driveFileKinds';
 import {
   FOLDER_MIME, SHORTCUT_MIME, SHARED_WITH_ME_ID, SHARED_DRIVES_ID, type DriveNodeKind, type LineageNode,
 } from '@/lib/driveTreeAccess';
-import { parseDriveFileMeta, resolveLineageFrom, type MetaFetcher, driveMetaUrl, type DriveFileMeta } from '@/lib/driveLineage';
+import { parseDriveFileMeta, resolveLineageFrom, type MetaFetcher, driveMetaUrl, LINEAGE_META_FIELDS, type DriveFileMeta } from '@/lib/driveLineage';
 
 export type DriveTreeSession = { clerkUserId: string; token: string };
 
@@ -179,4 +179,50 @@ export async function searchDrive(
   // Folders first: a setting on a folder result covers everything inside it.
   results.sort((a, b) => Number(b.kind !== 'file') - Number(a.kind !== 'file'));
   return { results };
+}
+
+/** Most ids one lookUpNodes call takes. */
+export const LOOK_UP_MAX = 25;
+const LOOK_UP_PARALLEL = 6;
+
+/**
+ * Nodes by id, each with its path (root … parent). `unavailable` ids are gone,
+ * in the trash, or not visible to this account; `failed` ids got no answer
+ * and may work on a retry.
+ */
+export async function lookUpNodes(
+  session: DriveTreeSession,
+  ids: string[],
+): Promise<{ nodes: DriveTreeNode[]; unavailable: string[]; failed: string[] }> {
+  const fetchMeta = metaFetcherFor(session.token);
+  const nodes: DriveTreeNode[] = [];
+  const unavailable: string[] = [];
+  const failed: string[] = [];
+  const lookUp = async (id: string) => {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) { unavailable.push(id); return; }
+    const params = new URLSearchParams({ fields: `${LINEAGE_META_FIELDS},trashed`, supportsAllDrives: 'true' });
+    const r = await driveGet(session.token, `https://www.googleapis.com/drive/v3/files/${id}?${params}`);
+    const meta = r.ok ? parseDriveFileMeta(r.data) : null;
+    if ((!r.ok && r.status === 404) || (r.ok && (r.data as { trashed?: boolean }).trashed)) { unavailable.push(id); return; }
+    if (!meta) { failed.push(id); return; }
+    try {
+      const lineage = await resolveLineageFrom(session.clerkUserId, meta, fetchMeta);
+      // Drive reports a shared drive's root folder as "Drive"; use its real name.
+      const drive = lineage.nodes.find(n => n.kind === 'shared_drive');
+      if (drive) {
+        const d = await driveGet(session.token, `https://www.googleapis.com/drive/v3/drives/${encodeURIComponent(drive.id)}?fields=id,name`);
+        const name = d.ok ? (d.data as { name?: string }).name : undefined;
+        if (name) drive.name = name;
+      }
+      const [self, ...above] = lineage.nodes;
+      nodes.push({ ...toTreeNode(meta, self.kind), name: self.name, id, path: above.reverse() });
+    } catch {
+      failed.push(id);
+    }
+  };
+  const queue = [...ids];
+  await Promise.all(Array.from({ length: LOOK_UP_PARALLEL }, async () => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) await lookUp(id);
+  }));
+  return { nodes, unavailable, failed };
 }

@@ -9,6 +9,7 @@ import {
   effectiveDriveAccess, settingsFromRules, decidingSettings, countDriveSettings, classifyDriveSettings, settingsAfterClear, accessLabel, driveDefaultLabel, SHARED_WITH_ME_ID, SHARED_DRIVES_ID,
   type DriveAccess, type DriveDefault, type DriveEffective, type DriveSetting, type LineageNode, type DriveNodeKind,
 } from '@/lib/driveTreeAccess';
+import { settingTreeRows } from '@/lib/driveSettingTree';
 import { setDriveDefault, setDriveNodeAccess, clearDriveOverrides, type DriveNodeInput } from './actions';
 import type { Rule } from './AgentProfilesView';
 
@@ -26,6 +27,11 @@ interface Node {
 }
 type Setting = 'inherit' | DriveAccess;
 type View = { mode: 'tree' } | { mode: 'folder'; folder: Node } | { mode: 'search'; query: string };
+
+/** Items one open (or one "Load more") fetches from a folder, page by page. */
+const LOAD_STEP = 1000;
+/** Ids per /api/drive/nodes call; the route's own limit. */
+const LOOK_UP_BATCH = 25;
 
 const QUICK_OPTIONS: { value: DriveDefault; title: string; body: string; isDefault?: boolean }[] = [
   { value: 'read', title: 'Read everything', isDefault: true, body: 'The agent can read any file you can. To narrow it, set My Drive, Shared with me or a Shared drive below.' },
@@ -107,6 +113,8 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
 
   const [roots, setRoots] = useState<Node[]>([]);
   const [children, setChildren] = useState<Map<string, Node[]>>(new Map());
+  // Folders with more items than loaded: where the next page starts.
+  const [nextPages, setNextPages] = useState<Map<string, string>>(new Map());
   const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Ancestors of every node the card has seen, nearest first.
@@ -116,6 +124,9 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
   const [results, setResults] = useState<Node[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [overridesOnly, setOverridesOnly] = useState(false);
+  // The filter's own data: every node with a setting, looked up by id.
+  const [lookedUp, setLookedUp] = useState<Map<string, Node | 'unavailable' | 'failed'>>(new Map());
+  const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
@@ -137,23 +148,37 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
     return 'read';
   }, [settings]);
 
-  const loadChildren = useCallback(async (parent: Node) => {
-    if (children.has(parent.id) || loadingIds.has(parent.id)) return;
+  const loadChildren = useCallback(async (parent: Node, more = false) => {
+    if (loadingIds.has(parent.id) || (children.has(parent.id) && !more)) return;
     setLoadingIds(prev => new Set(prev).add(parent.id));
     try {
-      const res = await fetch(`/api/drive/children?parent=${encodeURIComponent(parent.id)}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
-      const nodes: Node[] = data.nodes ?? [];
-      const parentChain = [{ id: parent.id, name: parent.name, kind: parent.kind }, ...(chains.current.get(parent.id) ?? [])];
-      for (const n of nodes) chains.current.set(n.id, parentChain);
-      setChildren(prev => new Map(prev).set(parent.id, nodes));
+      let pageToken = more ? nextPages.get(parent.id) : undefined;
+      let count = 0;
+      do {
+        const page = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+        const res = await fetch(`/api/drive/children?parent=${encodeURIComponent(parent.id)}${page}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+        const nodes: Node[] = data.nodes ?? [];
+        const parentChain = [{ id: parent.id, name: parent.name, kind: parent.kind }, ...(chains.current.get(parent.id) ?? [])];
+        for (const n of nodes) chains.current.set(n.id, parentChain);
+        const first = !pageToken;
+        setChildren(prev => {
+          const before = first ? [] : prev.get(parent.id) ?? [];
+          const have = new Set(before.map(n => n.id));
+          return new Map(prev).set(parent.id, [...before, ...nodes.filter(n => !have.has(n.id))]);
+        });
+        const next: string | undefined = data.nextPageToken || undefined;
+        setNextPages(prev => { const m = new Map(prev); if (next) m.set(parent.id, next); else m.delete(parent.id); return m; });
+        pageToken = next;
+        count += nodes.length;
+      } while (pageToken && count < LOAD_STEP);
     } catch (err) {
       setError(`Could not load "${parent.name}": ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setLoadingIds(prev => { const next = new Set(prev); next.delete(parent.id); return next; });
     }
-  }, [children, loadingIds]);
+  }, [children, loadingIds, nextPages]);
 
   // Roots, then My Drive open.
   useEffect(() => {
@@ -179,6 +204,39 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount only
   }, []);
+
+  // Filter on: look up every node with a setting that is not known yet, a
+  // batch at a time (each answer re-runs this for the next batch).
+  const toLookUp = useMemo(
+    () => (overridesOnly ? [...settings.keys()].filter(id => !lookedUp.has(id) && !roots.some(r => r.id === id)) : []),
+    [overridesOnly, settings, lookedUp, roots],
+  );
+  useEffect(() => {
+    if (roots.length === 0 || toLookUp.length === 0) return;
+    let cancelled = false;
+    const batch = toLookUp.slice(0, LOOK_UP_BATCH);
+    (async () => {
+      const answers = new Map<string, Node | 'unavailable' | 'failed'>(batch.map(id => [id, 'failed']));
+      try {
+        const res = await fetch(`/api/drive/nodes?ids=${batch.map(encodeURIComponent).join(',')}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+        for (const id of data.unavailable ?? []) answers.set(id, 'unavailable');
+        for (const n of (data.nodes ?? []) as Node[]) answers.set(n.id, n);
+      } catch (err) {
+        console.error('[drive-card] setting lookup failed:', err);
+      }
+      if (cancelled) return;
+      for (const n of answers.values()) {
+        if (typeof n === 'string') continue;
+        const up = (n.path ?? []).slice().reverse(); // nearest first
+        chains.current.set(n.id, up);
+        up.forEach((a, i) => { if (!chains.current.has(a.id)) chains.current.set(a.id, up.slice(i + 1)); });
+      }
+      setLookedUp(prev => new Map([...prev, ...answers]));
+    })();
+    return () => { cancelled = true; };
+  }, [toLookUp, roots]);
 
   // Search, debounced.
   useEffect(() => {
@@ -208,6 +266,10 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
   }, [query]);
 
   const toggle = (node: Node) => {
+    if (filtering) {
+      setFilterCollapsed(prev => { const next = new Set(prev); if (!next.delete(node.id)) next.add(node.id); return next; });
+      return;
+    }
     setExpanded(prev => {
       const next = new Set(prev);
       if (next.has(node.id)) next.delete(node.id); else { next.add(node.id); void loadChildren(node); }
@@ -294,10 +356,15 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
   // apart and kept by Clear.
   const counts = useMemo(() => countDriveSettings(settings), [settings]);
   const overrideCount = counts.overrides;
-  const hasSettingWithin = useCallback((id: string): boolean => {
-    if ((settings.get(id) ?? []).length > 0) return true;
-    return (children.get(id) ?? []).some(c => hasSettingWithin(c.id));
-  }, [settings, children]);
+  const hasSetting = useCallback((id: string) => (settings.get(id) ?? []).length > 0, [settings]);
+  /** Settings the filter cannot place in the tree, by the name saved with them. */
+  const notShown = useMemo(() => {
+    const names = (state: 'unavailable' | 'failed') => [...settings]
+      .filter(([id]) => lookedUp.get(id) === state)
+      .map(([, list]) => list.find(s => s.name)?.name ?? 'Unnamed item');
+    return { unavailable: names('unavailable'), failed: names('failed') };
+  }, [settings, lookedUp]);
+  const filtering = overridesOnly && view.mode === 'tree';
 
   const clearAll = async () => {
     if (overrideCount === 0 || clearing) return;
@@ -314,19 +381,33 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
 
   // ─── Rows for the current view ──────────────────────────────────────────
 
-  type Row = { node: Node; depth: number; inFolder: boolean; isResult: boolean };
+  // `open` is set on rows that can be expanded; `more` marks the "Load more"
+  // row at the end of folder `node`.
+  type Row = { node: Node; depth: number; inFolder: boolean; isResult: boolean; open?: boolean; more?: boolean };
   const rows: Row[] = useMemo(() => {
     if (view.mode === 'search') return (results ?? []).map(node => ({ node, depth: 0, inFolder: false, isResult: true }));
-    if (view.mode === 'folder') return (children.get(view.folder.id) ?? []).map(node => ({ node, depth: 0, inFolder: true, isResult: false }));
+    if (view.mode === 'folder') {
+      const inside: Row[] = (children.get(view.folder.id) ?? []).map(node => ({ node, depth: 0, inFolder: true, isResult: false }));
+      if (nextPages.has(view.folder.id)) inside.push({ node: view.folder, depth: 0, inFolder: true, isResult: false, more: true });
+      return inside;
+    }
+    if (overridesOnly) {
+      const found = [...lookedUp.values()].filter((n): n is Node => typeof n !== 'string');
+      return settingTreeRows(roots, found, hasSetting, filterCollapsed).map(({ node, depth, hasInside }) => ({
+        node, depth, inFolder: false, isResult: false, open: hasInside ? !filterCollapsed.has(node.id) : undefined,
+      }));
+    }
     const out: Row[] = [];
     const walk = (node: Node, depth: number) => {
-      if (overridesOnly && !hasSettingWithin(node.id)) return;
-      out.push({ node, depth, inFolder: false, isResult: false });
-      if (isContainer(node) && expanded.has(node.id)) for (const c of children.get(node.id) ?? []) walk(c, depth + 1);
+      const open = isContainer(node) ? expanded.has(node.id) : undefined;
+      out.push({ node, depth, inFolder: false, isResult: false, open });
+      if (!open) return;
+      for (const c of children.get(node.id) ?? []) walk(c, depth + 1);
+      if (nextPages.has(node.id)) out.push({ node, depth: depth + 1, inFolder: false, isResult: false, more: true });
     };
     for (const r of roots) walk(r, 0);
     return out;
-  }, [view, results, children, roots, expanded, overridesOnly, hasSettingWithin]);
+  }, [view, results, children, nextPages, roots, expanded, overridesOnly, lookedUp, hasSetting, filterCollapsed]);
 
   const folderInfo = useMemo(() => {
     if (view.mode !== 'folder') return null;
@@ -477,13 +558,21 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
 
       {/* Rows */}
       <div className="max-h-[720px] overflow-y-auto">
-        {rows.map(({ node, depth, inFolder, isResult }) => {
+        {rows.map(({ node, depth, inFolder, isResult, open, more }) => {
+          if (more) {
+            const busy = loadingIds.has(node.id);
+            return (
+              <div key={`${node.id}-more`} className="border-b border-border/60 bg-card px-5 py-2.5 text-xs text-muted-foreground" style={{ paddingLeft: 48 + depth * 22 }}>
+                {(children.get(node.id) ?? []).length.toLocaleString()} items loaded so far.{' '}
+                {busy ? 'Loading more…' : <button type="button" onClick={() => loadChildren(node, true)} className="font-semibold text-primary hover:underline">Load more from {node.name}</button>}
+              </div>
+            );
+          }
           const eff = effectiveOf(node);
           const setting = settingOf(node.id);
           const explicit = eff.hops === 0;
           const dim = eff.access === 'block';
           const container = isContainer(node);
-          const open = expanded.has(node.id);
           const loading = loadingIds.has(node.id);
           const saving = savingIds.has(node.id);
           const path = isResult ? (node.path ?? []).map(p => p.name).join(' › ') : '';
@@ -493,7 +582,7 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
             <div key={`${node.id}-${depth}`} className={`grid grid-cols-1 items-center gap-2 border-b border-border/60 px-5 py-2 xl:grid-cols-[minmax(0,1fr)_220px_250px] xl:gap-4 ${isResult ? 'min-h-[60px]' : 'min-h-[46px]'} ${explicit ? 'bg-muted/30' : 'bg-card'}`}>
               <div className="flex min-w-0 items-start gap-2">
                 <span className="shrink-0" style={{ width: isResult || inFolder ? 0 : depth * 22 }} />
-                {container && !isResult && !inFolder ? (
+                {open !== undefined ? (
                   <button type="button" onClick={() => toggle(node)} aria-label={`${open ? 'Collapse' : 'Expand'} ${node.name}`} aria-expanded={open} className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-muted">
                     <ChevronRight className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-90' : ''}`} />
                   </button>
@@ -542,9 +631,23 @@ export function DriveAccessCard({ profileId, driveDefault: initialDefault, rules
             </div>
           );
         })}
+        {filtering && toLookUp.length > 0 && rows.length > 0 && (
+          <p className="px-5 py-2.5 text-xs text-muted-foreground">Finding {toLookUp.length} more {toLookUp.length === 1 ? 'item' : 'items'} with a setting…</p>
+        )}
+        {filtering && notShown.unavailable.length > 0 && (
+          <p className="px-5 py-2.5 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="drive-settings-unavailable">
+            Not shown, because your Google account can&apos;t open {notShown.unavailable.length === 1 ? 'it' : 'them'} (deleted, in the trash, or in another account): {notShown.unavailable.join(', ')}.
+          </p>
+        )}
+        {filtering && notShown.failed.length > 0 && (
+          <p className="px-5 py-2.5 text-xs text-foreground [overflow-wrap:anywhere]" data-testid="drive-settings-failed">
+            Google didn&apos;t answer for: {notShown.failed.join(', ')}.{' '}
+            <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setLookedUp(prev => new Map([...prev].filter(([, v]) => v !== 'failed')))}>Try again</button>
+          </p>
+        )}
         {rows.length === 0 && (
           <div className="m-5 rounded-sm border border-dashed border-border px-4 py-6 text-center text-[13px] text-muted-foreground">
-            {view.mode === 'search' ? (searching ? 'Searching…' : 'Nothing matches.') : view.mode === 'folder' ? (loadingIds.has(view.folder.id) ? 'Loading…' : 'This folder is empty.') : roots.length === 0 ? 'Loading your Drive…' : 'Nothing to show. Turn off “Show only items with a setting”.'}
+            {view.mode === 'search' ? (searching ? 'Searching…' : 'Nothing matches.') : view.mode === 'folder' ? (loadingIds.has(view.folder.id) ? 'Loading…' : 'This folder is empty.') : roots.length === 0 ? 'Loading your Drive…' : toLookUp.length > 0 ? 'Finding items with a setting…' : 'Nothing to show. Turn off “Show only items with a setting”.'}
           </div>
         )}
       </div>

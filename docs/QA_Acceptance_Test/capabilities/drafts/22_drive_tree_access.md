@@ -359,3 +359,21 @@ auto-grant without deleting it.
   both succeed with `rule_match_level: 'file'`.
   `drive_tree_settings_cleared{count: 3}` is captured. Reload: the same state
   renders from the server. Trash both fixtures.
+
+### A26: "Show only items with a setting" shows every one, loaded or not
+Regression for 2026-12-26: the filter only looked at folders the card had
+loaded, and each folder stopped at its first 100 items, so files with a rule
+were missing from it.
+- Have settings on: a file several folders deep, a file directly in My Drive, an
+  agent-created file, a folder, and a file that is then moved to the trash.
+  Reload the card and tick the filter **without expanding anything**.
+- **Expected**: each of the first four appears under its full folder path, with
+  its own pill and tag; items without a setting appear only as folders on the
+  way; the trashed file is named in the "Not shown" line. Collapsing a folder
+  hides what is inside it. Setting a listed file to **Inherit** removes its row.
+  Unticking restores the normal tree.
+
+### A27: A folder loads past its first 100 items
+- Open a folder holding more than 100 items, in the tree and in folder view.
+- **Expected**: every item is listed once, in name order, without a click (a
+  **Load more** row appears only past 1,000).
