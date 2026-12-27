@@ -518,3 +518,32 @@
   `npx tsx scripts/test-google-reconnect-url.ts` pins the URL rewrite on both
   reconnect branches; `npx tsx scripts/google-scope-probe.ts USER_A` prints the
   record and tokeninfo side by side for the before/after comparison
+
+### A18: Signing in never drops the full Drive permission
+- **Fixture:** a QA user on the Drive tree flag whose token bridge
+  (`/api/auth/google-picker-token`) lists the full `drive` scope
+- Sign out (on the Clerk accounts host too), set a phone-sized viewport, and
+  open a `sheets_write` approval link for a file never picked in the Picker
+- **Expected**: the link lands on FGAC's own `/sign-in` page, not Clerk's hosted
+  one. **Continue with Google** opens a Google URL carrying
+  `include_granted_scopes=true`; after consent the browser is back on the same
+  approval, which shows a plain **Approve** and no Picker. The token bridge still
+  lists `drive`
+- After Google's token is refreshed (`expires_in` climbs in
+  `npx tsx scripts/google-scope-probe.ts USER_A`, about 45 minutes later), the
+  token and the Clerk record still list `drive`
+- A QA user who never granted full Drive gains no scope. Home and pricing
+  sign-up buttons open the same page
+- `/sign-in?redirect_url=https://example.com` returns to `/dashboard`
+  (`npx tsx scripts/test-sign-in-return.ts` pins the hostile forms)
+
+### A19: An approval with the Drive permission missing offers to restore it, not the Picker
+- **Fixture:** the A18 user after a sign-in on Clerk's hosted page (the "other
+  sign-in page" link on `/sign-in`), which does drop `drive`
+- Open the same kind of approval link
+- **Expected**: the page says Google dropped the Drive permission and shows
+  **Restore Drive access**; no Picker opens by itself. After Google, the browser
+  returns to the same approval with a plain **Approve**, and the agent's retry works
+- With the user's own Read or Block setting on that file in the Drive card,
+  approving write access raises the setting, and the agent's write succeeds
+- A user without the Drive tree flag still gets the Picker as before

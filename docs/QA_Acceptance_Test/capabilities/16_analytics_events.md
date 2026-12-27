@@ -630,7 +630,7 @@ attributable to it.
 ### A28: The pricing fake door is measurable per plan
 - In the built-in browser, open `/pricing` on the environment under test
   signed out. Toggle the interval to Annual, click **Get Pro**, then click
-  **Sign up free** in the dialog (the Clerk modal opens — close it, do not
+  **Sign up free** in the dialog (FGAC's `/sign-in` page opens — go back, do not
   complete it), click **Contact sales**, fill the form with a QA address,
   pick a team size and one need, and press **Send** (type the address —
   the field capture is part of the assertion). Then sign in as
