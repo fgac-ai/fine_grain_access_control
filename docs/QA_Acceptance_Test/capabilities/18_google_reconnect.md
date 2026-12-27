@@ -544,6 +544,9 @@
 - **Expected**: the page says Google dropped the Drive permission and shows
   **Restore Drive access**; no Picker opens by itself. After Google, the browser
   returns to the same approval with a plain **Approve**, and the agent's retry works
-- With the user's own Read or Block setting on that file in the Drive card,
-  approving write access raises the setting, and the agent's write succeeds
+- With the user's own **Read** setting on that file in the Drive card, approving
+  write access raises it to Write, and the agent's write succeeds
+- With the user's own **Block** on that file, approving is refused with a pointer
+  to the profile page; the Block stays and no rule is written
+- A folder's setting never changes through an approval link
 - A user without the Drive tree flag still gets the Picker as before

@@ -26,8 +26,10 @@ is by sequence.
 - `redirect_url` is accepted only for this site.
 - Approve page: a Drive tree user whose token lacks the permission gets **Restore Drive
   access**, which returns to the same approval, instead of the Picker.
-- Approving a file raises the user's own lower setting on that file in the Drive card;
-  otherwise that setting would outrank the approval and nothing would change.
+- Approving write access raises the user's own Read setting on that same file in the
+  Drive card, once Google confirms the file; otherwise that setting would outrank the
+  approval and nothing would change. A Block is never lifted, and folder settings are
+  never touched.
 
 ## Known limit
 Connecting an agent (MCP OAuth) signs in on Clerk's own host, which this code cannot

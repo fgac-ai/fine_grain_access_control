@@ -42,8 +42,11 @@ export function GoogleSignIn() {
   useEffect(() => {
     if (!isLoaded || !isSignedIn || busy || forwarded.current) return;
     forwarded.current = true;
-    const last = Number(window.sessionStorage.getItem(BOUNCE_KEY) ?? 0);
-    window.sessionStorage.setItem(BOUNCE_KEY, String(Date.now()));
+    let last = 0;
+    try {
+      last = Number(window.sessionStorage.getItem(BOUNCE_KEY) ?? 0);
+      window.sessionStorage.setItem(BOUNCE_KEY, String(Date.now()));
+    } catch { /* storage blocked: no loop guard */ }
     (async () => {
       if (Date.now() - last < BOUNCE_MS) { setStuck(true); return; }
       // Refresh the session cookie the server reads before returning.
@@ -77,6 +80,13 @@ export function GoogleSignIn() {
     }
   };
 
+  const signOutAndRetry = async () => {
+    // A callback keeps Clerk from navigating; a full load then starts clean.
+    await clerk.signOut(() => undefined).catch(() => undefined);
+    try { window.sessionStorage.removeItem(BOUNCE_KEY); } catch { /* storage blocked */ }
+    window.location.reload();
+  };
+
   // Clerk's hosted page: always there if ours cannot start. It works for
   // everyone, at the cost of re-enabling Drive access afterwards.
   const openHostedPage = () => {
@@ -98,7 +108,7 @@ export function GoogleSignIn() {
           {stuck ? (
             <>
               <p className="text-sm text-foreground">You are signed in, but this browser&apos;s session needs a fresh start.</p>
-              <button type="button" className={`${buttonPrimary} px-5 py-2.5 text-sm`} onClick={() => clerk.signOut({ redirectUrl: window.location.href })}>
+              <button type="button" className={`${buttonPrimary} px-5 py-2.5 text-sm`} onClick={signOutAndRetry}>
                 Sign out and try again
               </button>
             </>

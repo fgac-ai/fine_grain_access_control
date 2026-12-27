@@ -2,7 +2,7 @@ import { db } from '@/db';
 import { accessRules, keyRuleAssignments } from '@/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { DRIVE_FILE_KINDS, kindForApprovalAction } from '@/lib/driveFileKinds';
-import { driveSettingBelow } from '@/lib/driveTreeUse';
+import { lowerDriveSetting } from '@/lib/driveTreeUse';
 
 /**
  * Is the grant a magic-link payload describes currently active for its key?
@@ -58,8 +58,8 @@ export async function grantActiveForApproval(
     for (const r of rules) {
       if (r.targetResourceId !== fileId || !needed.includes(r.actionType)) continue;
       if (!(await assignedOrGlobal(r.id))) continue;
-      // Not active in effect while a Drive-card setting on the file allows less.
-      return !(await driveSettingBelow(p.userId, keyId, fileId, p.action === d.approvalActions.write ? 'write' : 'read'));
+      // Not active in effect while the owner's Read setting on the file outranks it.
+      return await lowerDriveSetting(p.userId, keyId, fileId, p.action === d.approvalActions.write ? 'write' : 'read') !== 'read';
     }
     return false;
   }

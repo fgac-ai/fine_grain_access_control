@@ -9,6 +9,7 @@ export function signInReturnUrl(redirectUrl: string | null | undefined, origin: 
   try {
     const url = new URL(redirectUrl, origin);
     if (url.origin !== origin || url.username || url.password) return home;
+    if (url.pathname.startsWith('//')) return home;
     // Back to the sign-in page itself would be a loop.
     if (/^\/+sign-in(\/|$)/.test(url.pathname)) return home;
     return url.toString();
