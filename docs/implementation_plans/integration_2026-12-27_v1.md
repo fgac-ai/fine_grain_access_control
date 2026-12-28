@@ -5,7 +5,8 @@ Architecture: `docs/adr/002_integration_trains.md`.
 Sidebar group: `Train 2026-12-27`.
 
 Ken approved all four in one release on 2026-12-27. The sending-rule fix is public from
-the moment it is pushed, so push, preview QA and Ken's `/deploy-prod` belong in one sitting.
+the moment it is pushed, so push, preview QA and the merge belong in one sitting. Ken gave
+permission to merge to production on 2026-12-27, once local and preview QA are clean.
 
 ## What landed (each a `--no-ff` merge)
 
@@ -36,8 +37,8 @@ Per-branch detail is in each branch's own plan in this folder.
 
 | # | check | who |
 | --- | --- | --- |
-| 1 | Approve a file from a real phone while signed out | Ken |
-| 2 | Sign up with a brand-new account through `/sign-in` | Ken |
+| 1 | Approve a file from a real phone while signed out || waived by Ken 2026-12-28, not tested |
+| 2 | Sign up with a brand-new account through `/sign-in` || waived by Ken 2026-12-28, not tested |
 | 3 | Send whitelist A1-A6, a look-alike, a two-person list (one approved, one not) | runner |
 | 4 | Read blacklist: a real sign-in alert blocked, a newsletter readable | runner |
 | 5 | Drive tree access A26, A27 on a folder past 100 items | runner |
