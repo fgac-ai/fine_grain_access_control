@@ -129,7 +129,7 @@ Access rules let you control what your agent can do. Create them in the **"Acces
 | Rule Type | What It Does | Example |
 |-----------|-------------|---------|
 | **Read Blacklist** | Blocks agent from reading emails matching a pattern | `*2FA*` blocks all emails containing "2FA" |
-| **Send Whitelist** | Only allows sending to addresses matching a pattern | `*@yourcompany.com` limits sending to company emails |
+| **Send Whitelist** | Only allows sending to addresses that match a pattern in full | `*@yourcompany.com` limits sending to company emails |
 | **Label Blacklist** | Blocks agent from reading emails that have specific Gmail labels | `Highly-Confidential` blocks reading tagged emails |
 | **Label Whitelist** | Only allows reading emails that have specific Gmail labels | `AI-Allowed` restricts reading to tagged emails only |
 | **Sheets access** | Per-spreadsheet Read Only / Read & Write / Blocked, granted by picking the sheet in the Google Picker | Expose one budget spreadsheet, keep the rest of Drive invisible |
@@ -158,7 +158,7 @@ Click **"+ Quick Add 2FA Block"** to instantly create a rule that blocks your ag
    - **Rule Name**: A descriptive label (e.g., `Block Sensitive Emails`)
    - **Service**: `gmail`
    - **Action Type**: `read_blacklist` or `send_whitelist`
-   - **Match Pattern**: The text to match against email content (for read rules) or recipient addresses (for send rules). `*` is a wildcard: `*@acme.com` covers every address at that domain, and `*` on its own matches everything. Full regular expressions also work if you need them.
+   - **Match Pattern**: The text to match against email content (for read rules) or recipient addresses (for send rules). `*` is a wildcard: `*@acme.com` covers every address at that domain, and `*` on its own matches everything. A send pattern must match the **whole** address: `bob@example.com` allows only that address, and `*@acme.com` does not cover subdomains (add `*@*.acme.com`). A read pattern matches anywhere in the message. Full regular expressions also work if you need them.
    - **Target Email** (optional): Scope the rule to a specific email. Leave blank to apply globally.
 3. Click **"Create Rule"**.
 
