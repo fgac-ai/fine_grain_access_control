@@ -49,3 +49,14 @@ Per-branch detail is in each branch's own plan in this folder.
 - Drive permission lost right after sign-in: two in the 21 days before this release.
 - `docs/monitoring.md` §7.36 for Sign In Alerts blocks.
 - Reply to the person who reported the sending-rule flaw.
+
+## Local QA of the combined build (2026-12-28): 0 fails
+
+Send whitelist A1-A6, read blacklist A3 and A4, Drive tree A26 and A27, Google reconnect
+A18 and A19 at 375x812, and the sign-up links all pass. The token-refresh wait in A18 is
+carried from 2026-12-27.
+
+**Known, left for a follow-up (Ken, 2026-12-28):** with full Drive access lost, a file that
+`drive.file` still covers gets a plain Approve and "Approved", then the agent's retry is
+refused with the re-enable message. Restore is offered only when Google cannot open the
+file. By code reading, main behaves the same; not reproduced there.
