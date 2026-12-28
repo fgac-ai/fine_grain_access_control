@@ -1,14 +1,14 @@
 'use client'
 
-import { SignUpButton } from '@clerk/nextjs'
+import Link from 'next/link'
 import posthog from 'posthog-js'
 
 /**
- * Clerk sign-up button with funnel instrumentation: clicking any sign-up CTA
- * captures `sign_up_started`; the Clerk `user.created` webhook captures
- * `sign_up_completed`. The drop-off between the two is the abandoned-sign-up
- * rate (the modal + Google OAuth steps in between are Clerk-internal and not
- * individually observable).
+ * Sign-up link with funnel instrumentation: clicking any sign-up CTA captures
+ * `sign_up_started`; the Clerk `user.created` webhook captures
+ * `sign_up_completed`. It opens FGAC's own sign-in page, not Clerk's modal:
+ * returning users click this too, and the modal's Google request drops the
+ * full Drive permission they granted (src/app/sign-in/GoogleSignIn.tsx).
  */
 export function SignUpCta({
   location,
@@ -20,13 +20,13 @@ export function SignUpCta({
   children: React.ReactNode
 }) {
   return (
-    <SignUpButton mode="modal" fallbackRedirectUrl="/dashboard" signInFallbackRedirectUrl="/dashboard">
-      <button
-        className={className}
-        onClick={() => posthog.capture('sign_up_started', { cta_location: location })}
-      >
-        {children}
-      </button>
-    </SignUpButton>
+    <Link
+      href="/sign-in"
+      prefetch={false}
+      className={`inline-block text-center ${className}`}
+      onClick={() => posthog.capture('sign_up_started', { cta_location: location })}
+    >
+      {children}
+    </Link>
   )
 }

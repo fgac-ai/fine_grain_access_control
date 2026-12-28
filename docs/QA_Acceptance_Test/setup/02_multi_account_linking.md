@@ -56,7 +56,7 @@ FGAC supports two paths for a profile to access multiple email accounts:
 **Steps:**
 1. Sign out of FGAC (click the user avatar → **"Sign out"**).
 2. Click **"Sign Up"** (nav) or **"Get Started — it's free"** (hero).
-3. In the Clerk modal, click **"Continue with Google"**.
+3. On FGAC's `/sign-in` page, click **"Continue with Google"**.
 4. On the Google account chooser, select `USER_B_EMAIL`.
 5. Complete OAuth consent.
 6. Verify the dashboard loads at `/dashboard/agents/default-profile` with a **"Default Profile"** tab, and its **"Gmail Account Access"** card lists `USER_B_EMAIL` with a **"You"** badge.

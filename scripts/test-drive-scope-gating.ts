@@ -12,7 +12,7 @@
  *   - READERS inspect a token's scopes (tokeninfo) — allowed anywhere listed.
  *   - REQUESTERS hand the scope to a Google authorization (Clerk reauthorize /
  *     createExternalAccount / UserButton additionalOAuthScopes) — allowed only
- *     in the two flag-gated components, whose gating is asserted below.
+ *     in the flag-gated components, whose gating is asserted below.
  */
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
@@ -41,6 +41,7 @@ const READERS = new Set([
 const REQUESTERS = new Set([
   'src/app/NavUserButton.tsx',
   'src/app/dashboard/EnableDriveAccessCard.tsx',
+  'src/app/dashboard/approve/RestoreDrivePanel.tsx', // shown only for driveScopeLost, set behind the flag in approve/page.tsx
 ]);
 const REQUEST_MARKERS = ['startGoogleReconnect(', 'additionalOAuthScopes', 'reauthorize(', 'createExternalAccount('];
 
@@ -112,6 +113,18 @@ for (const legacy of ['app/dashboard/ConnectGoogleWarning.tsx', 'app/dashboard/u
 }
 const layout = readFileSync(join(ROOT, 'app/layout.tsx'), 'utf8');
 check('layout.tsx delegates the UserButton scopes to NavUserButton (no inline scope list)', layout.includes('<NavUserButton />') && !layout.includes('additionalOAuthScopes'));
+
+console.log('the approve page and the sign-in page');
+const page = readFileSync(join(ROOT, 'app/dashboard/approve/page.tsx'), 'utf8');
+const flow = readFileSync(join(ROOT, 'app/dashboard/approve/FileApprovalFlow.tsx'), 'utf8');
+check('approve page offers the Drive restore only behind the flag and to Drive tree users',
+  /if \(cu && await driveTreeFlagOn\([^;]*?await usesDriveTree\(p\.userId\)\) \{\s*const access = await checkGoogleAccess\(cu\);\s*driveScopeLost = /.test(page)
+  && page.match(/driveScopeLost = /g)?.length === 2);
+check('the restore panel is reached only when the scope was lost', flow.includes('driveScopeLost ? { step: "restore" }') && flow.match(/\{ step: "restore" \}/g)?.length === 2);
+const signIn = readFileSync(join(ROOT, 'app/sign-in/GoogleSignIn.tsx'), 'utf8');
+check('the sign-in page asks for no extra scope and keeps earlier ones', signIn.includes('withGrantedScopes(google') && !/additionalScopes|additionalOAuthScopes|googleapis\.com\/auth/.test(signIn));
+const cta = readFileSync(join(ROOT, 'app/SignUpCta.tsx'), 'utf8');
+check("no in-app entry opens Clerk's own sign-in modal", cta.includes('href="/sign-in"') && !cta.includes('SignUpButton'));
 
 if (failures > 0) {
   console.error(`\n${failures} Drive scope gating check(s) failed`);
