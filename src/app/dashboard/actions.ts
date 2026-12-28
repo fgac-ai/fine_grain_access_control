@@ -999,12 +999,15 @@ export async function applyRecommendedSecurityRules() {
       ruleName: "Block Sign In Alerts",
       service: "gmail",
       actionType: "read_blacklist",
-      // "sign-in" (hyphenated) is the idiom security alerts actually use
-      // ("New sign-in on Mac", "Unusual sign-in activity"); the previous
-      // "Sign In" (spaced) matched conversational prose ("sign in to the
-      // portal") instead — blocking business mail while missing the alerts
-      // (support case, 2026-09-03).
-      regexPattern: "sign-in"
+      // Alert WORDING, not the bare word: rules read whole decoded bodies, and
+      // newsletters and fraud tips say "sign-in" too ("backup sign-in
+      // options"). Spaced "sign in" stays out (business prose, support case
+      // 2026-09-03). `\s+`, not a space: plain-text bodies arrive
+      // wrapped, so an alert can break mid-phrase. The last branch keeps
+      // one-time login URLs blocked: a named token, a 20+ character id, or a
+      // UUID after /sign-in. No `*` here: patterns are globs first, so `\S*`
+      // would become `\S.*`. Stored rows follow via migration 0024.
+      regexPattern: "(new|unusual|suspicious|unrecognized|unknown|unexpected|recent|failed|blocked|prevented|successful|device|one-time)\\s+sign-in|sign-in\\s+(attempt|alert|activity|notification|detected|details|verification|was\\s|from\\s|on\\s|to\\s+your|link|code|request)|sign-in\\S+(token|ticket|code|key|\\w{20}|[\\da-f]{8}-[\\da-f]{4}-)"
     },
     {
       userId: dbUser.id,
