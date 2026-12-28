@@ -51,8 +51,8 @@ default profile's page.
 
 **Steps (via `/browser-agent`):**
 1. Navigate to `http://localhost:3000`.
-2. Click **"Get Started — it's free"** (hero) or **"Sign Up"** (nav bar). Both open the Clerk sign-up modal.
-3. In the Clerk modal, click **"Continue with Google"**.
+2. Click **"Get Started — it's free"** (hero) or **"Sign Up"** (nav bar). Both open FGAC's own sign-in page, `/sign-in`.
+3. On that page, click **"Continue with Google"**.
 4. On the Google account chooser, select the `USER_A_EMAIL` account.
 5. If a Clerk OAuth consent screen appears (asking to access Fine-Grain-Access-Control on behalf of USER_A), click **"Allow"**.
 6. Verify the redirect lands on `/dashboard`, which forwards to `/dashboard/agents/default-profile`. The nav bar now shows **"Agent Profiles"**, **"Accounts"**, and the user avatar; the profile header reads **"Default Profile"** with an **"● Active"** badge.

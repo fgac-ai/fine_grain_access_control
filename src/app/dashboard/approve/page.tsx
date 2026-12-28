@@ -15,6 +15,10 @@ import { approveMagicLink, resolveApprovalLink } from "../actions";
 import { ApproveSubmitButton } from "./ApproveSubmitButton";
 import { SignOutAndReturn } from "./SignOutAndReturn";
 import { FileApprovalFlow } from "./FileApprovalFlow";
+import { driveTreeFlagOn } from "@/lib/featureFlags";
+import { clerkPrimaryEmail } from "@/lib/clerkPrimaryEmail";
+import { usesDriveTree } from "@/lib/driveTreeUse";
+import { checkGoogleAccess } from "@/app/dashboard/googleAccess";
 import { ApprovedSettling } from "./ApprovedSettling";
 import { profileDashboardHref } from "@/lib/profileSlugs";
 
@@ -94,6 +98,8 @@ export default async function ApprovePage({
     result?: string; message?: string; sid?: string; did?: string; pid?: string; notice?: string;
     /** `email` when the link came from FGAC's own notification email (approvalNotify.ts). */
     src?: string;
+    /** `1` on the way back from RestoreDrivePanel's Google pass. */
+    drive_scope?: string;
     /** Slug of the profile an approval was written to (result=ok only). Not
      *  trusted: profileDashboardHref accepts only a well-formed slug, and the
      *  profile page itself resolves it within the signed-in user's profiles. */
@@ -393,12 +399,19 @@ export default async function ApprovePage({
   // connected to FGAC: the Picker could never show it, they cancelled within
   // seconds, and nothing on the page said which account it was searching.
   let connectedGoogleEmail: string | null = null;
+  // Folder-based Drive access set up, but Google's token no longer carries it:
+  // the page then offers to restore it instead of the Picker.
+  let driveScopeLost = false;
   if (isFile) {
     try {
       const cu = await currentUser();
       connectedGoogleEmail = cu?.externalAccounts.find(
         acc => acc.provider === "oauth_google" || (acc.provider as string) === "google",
       )?.emailAddress ?? null;
+      if (cu && await driveTreeFlagOn({ clerkUserId: cu.id, email: clerkPrimaryEmail(cu) }) && await usesDriveTree(p.userId)) {
+        const access = await checkGoogleAccess(cu);
+        driveScopeLost = !access.driveFull && !access.disconnected;
+      }
     } catch { /* copy degrades to "the connected Google account" */ }
   }
 
@@ -423,6 +436,8 @@ export default async function ApprovePage({
           fileId={fileId!}
           resourceName={p.resourceName || null}
           connectedGoogleEmail={connectedGoogleEmail}
+          driveScopeLost={driveScopeLost}
+          returnedFromRestore={params.drive_scope === "1"}
           level={p.action.endsWith("_write") ? "write" : "expose"}
           approveAction={approve}
         />

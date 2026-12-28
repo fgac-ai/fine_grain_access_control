@@ -968,7 +968,9 @@ async function handleResumableChunk(
           'The first chunk of a Gmail send must contain the complete message header block (every To/Cc/Bcc header and the blank ' +
           'line after them), and the header block must end within the first 256 KB of the message. Resend from byte 0. Nothing was sent.');
       }
-      const recipients = extractRfc822Recipients(text.slice(0, end));
+      // The header block is complete here, so decode it as the UTF-8 every other
+      // send path reads: Latin-1 would hide a full-width at-sign.
+      const recipients = extractRfc822Recipients(Buffer.from(text.slice(0, end), 'latin1').toString('utf8'));
       const rules = await loadApplicableRules(dbUser.id, profileKeyId, session.targetEmail ?? dbUser.email);
       const denial = checkSendWhitelist(rules, recipients);
       await db.update(resumableUploads)

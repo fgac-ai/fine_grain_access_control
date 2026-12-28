@@ -3754,3 +3754,25 @@ as everywhere else.
    at the client's permission defaults, not at our egress. A
    `minted_unreported` share that stays high means agents are skipping the
    check; tighten the description.
+
+**7.36 — Sign In Alerts blocks after the 2026-12 tightening.** Added
+2026-12-25. (§7.35 is the template verdict in PR #208.) A Block Sign In Alerts
+block is **not** by itself a regression of migration 0023: that migration only
+moved the pattern from `Sign In` to `sign-in`, and real alerts say "sign-in".
+Check the stored pattern before calling one a regression.
+
+- *What was over-blocking*: rules read whole decoded bodies, so on full-format
+  reads the bare word refused newsletters and fraud tips that mention it.
+  Migration 0024 requires alert wording around it. Sign-in links, codes and
+  one-time login URLs stay blocked.
+- *Counting*: `read_restriction_enforced` counts **refused calls, not
+  messages**. REST rows carry no message id, and scripts retry 403s. In the
+  2026-12-23 sweep the first pass refused 126 of about 1,243 reads (10%), then
+  213 more refusals arrived in the last 20 seconds with almost no successes,
+  each rule up by the same ~5/3. The raw 23% overstates it (inferred: retries).
+  Read refusals in 10-second slots before quoting a share.
+- *Headers or body*: successful responses of 0.5-2 KB on `proxy_request` point
+  to `format=metadata` reads. There a match can only come from headers or the
+  snippet, where these phrases nearly always mean real security mail.
+- *Verification Codes / Password Resets / 2FA Codes*: unchanged on purpose. A
+  missed match there hands an agent a live code or reset link.

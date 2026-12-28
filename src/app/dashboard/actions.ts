@@ -15,6 +15,7 @@ import { slugifyProfileLabel } from "@/lib/profileSlugs";
 import type { ApprovalSearchParams, ApprovalPayload } from "@/lib/approvalLinks";
 import { DRIVE_FILE_KINDS, ACTIVE_DRIVE_FILE_KINDS, kindForService, kindForActionType, kindForApprovalAction, type DriveFileKind } from "@/lib/driveFileKinds";
 import { grantActiveForApproval } from "@/lib/approvalGrantState";
+import { lowerDriveSetting } from "@/lib/driveTreeUse";
 import { maskEmail } from "@/lib/maskEmail";
 import { isDelegateTarget, type DelegationVia } from "@/lib/secondAccount";
 import * as jose from "jose";
@@ -999,12 +1000,15 @@ export async function applyRecommendedSecurityRules() {
       ruleName: "Block Sign In Alerts",
       service: "gmail",
       actionType: "read_blacklist",
-      // "sign-in" (hyphenated) is the idiom security alerts actually use
-      // ("New sign-in on Mac", "Unusual sign-in activity"); the previous
-      // "Sign In" (spaced) matched conversational prose ("sign in to the
-      // portal") instead — blocking business mail while missing the alerts
-      // (support case, 2026-09-03).
-      regexPattern: "sign-in"
+      // Alert WORDING, not the bare word: rules read whole decoded bodies, and
+      // newsletters and fraud tips say "sign-in" too ("backup sign-in
+      // options"). Spaced "sign in" stays out (business prose, support case
+      // 2026-09-03). `\s+`, not a space: plain-text bodies arrive
+      // wrapped, so an alert can break mid-phrase. The last branch keeps
+      // one-time login URLs blocked: a named token, a 20+ character id, or a
+      // UUID after /sign-in. No `*` here: patterns are globs first, so `\S*`
+      // would become `\S.*`. Stored rows follow via migration 0024.
+      regexPattern: "(new|unusual|suspicious|unrecognized|unknown|unexpected|recent|failed|blocked|prevented|successful|device|one-time)\\s+sign-in|sign-in\\s+(attempt|alert|activity|notification|detected|details|verification|was\\s|from\\s|on\\s|to\\s+your|link|code|request)|sign-in\\S+(token|ticket|code|key|\\w{20}|[\\da-f]{8}-[\\da-f]{4}-)"
     },
     {
       userId: dbUser.id,
@@ -1296,7 +1300,19 @@ async function applyFileGrantApproval(opts: {
   const grantedResult = (grantedId: string, description: string): MagicApprovalResult =>
     ({ ok: true, description, grantedFile: { kind, fileId: grantedId } });
 
+  const need = readWrite ? "write" as const : "read" as const;
+  const blockedByOwner: MagicApprovalResult = {
+    ok: false,
+    reason: `You blocked this ${short} for this agent profile. To allow it, change its setting under Google Drive on the profile page, then open this link again.`,
+  };
+
+  /** `id` must be verified with Google first when a Read setting is to be raised. */
   const insertFileRule = async (id: string, name: string | null) => {
+    // The owner's Read setting on this file in the Drive card outranks per-file
+    // rules, so approving write access has to raise it.
+    if (await lowerDriveSetting(dbUser.id, key.id, id, need) === "read") {
+      await setDriveNodeAccess(key.id, { id, name: name || id, kind: "file" }, "write");
+    }
     const [rule] = await db.insert(accessRules).values({
       userId: dbUser.id,
       ruleName: `${readWrite ? "Read & Write" : "Read Only"}: ${name || id}`,
@@ -1376,6 +1392,9 @@ async function applyFileGrantApproval(opts: {
         reason: `Google hasn't finished sharing the picked ${short}(s) with FGAC yet. Wait a few seconds and pick again — this link is still valid.`,
       };
     }
+    for (const v of verified) {
+      if (await lowerDriveSetting(dbUser.id, key.id, v.id, need) === "block") return blockedByOwner;
+    }
     for (const v of verified) await insertFileRule(v.id, v.name);
 
     // Substitution is judged over everything the user picked, including picks
@@ -1406,10 +1425,16 @@ async function applyFileGrantApproval(opts: {
   // the Google half, and route to the recovery page when it's missing —
   // never claim "retry now" for a file Google can't reach (the
   // approve→retry→404 dead end the 2026-08 launch cohort churned on).
-  await insertFileRule(fileId, p.resourceName || null);
+  const lower = await lowerDriveSetting(dbUser.id, key.id, fileId, need);
+  if (lower === "block") return blockedByOwner;
   const grant = googleToken
     ? await verifyFileGrant(kind, googleToken, fileId)
     : { state: "missing" as const };
+  if (lower === "read" && grant.state !== "ok") {
+    return { ok: false, retryable: true, reason: `Google did not confirm this ${short} just now, so nothing changed. Try again in a moment; this link is still valid.` };
+  }
+  // Google's own title when it gave one, so the rule never shows a raw id.
+  await insertFileRule(fileId, (grant.state === "ok" && grant.title) || p.resourceName || null);
   captureServerEvent(dbUser.clerkUserId, verificationEvent, {
     result: grant.state,
     via: "magic_link",

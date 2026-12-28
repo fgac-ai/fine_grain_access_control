@@ -5,7 +5,7 @@
  * read-time filtering — a message a key cannot read must also never be
  * announced to a partner webhook.
  */
-import { compileRulePattern } from '@/lib/rulePatterns';
+import { compileRulePattern, compileRecipientPattern } from '@/lib/rulePatterns';
 import { linkBase } from '@/lib/linkOrigin';
 import { db } from '@/db';
 import { accessRules, keyRuleAssignments } from '@/db/schema';
@@ -39,7 +39,8 @@ export type ApplicableRules = Awaited<ReturnType<typeof loadApplicableRules>>;
 /**
  * Send-whitelist enforcement shared by gmail_send, google_api_modify, and the
  * REST proxy (src/app/api/proxy/[...path]/route.ts).
- * Every recipient must match a whitelist pattern; unknown recipients deny.
+ * Every recipient must match a whitelist pattern IN FULL; unknown recipients
+ * deny. `recipients` must be parsed single addresses, never a raw header value.
  * Returns a denial ({ message, deniedRecipient? }) or null if sending is
  * allowed. deniedRecipient feeds the magic approval link — absent when we
  * could not even parse who the mail was for (no link in that case).
@@ -65,7 +66,7 @@ export function checkSendWhitelist(rules: ApplicableRules, recipients: string[] 
     let isWhitelisted = false;
     for (const rule of sendRules) {
       if (!rule.regexPattern) continue;
-      const regex = compileRulePattern(rule.regexPattern);
+      const regex = compileRecipientPattern(rule.regexPattern);
       if (!regex) continue;
       if (regex.test(recipient)) { isWhitelisted = true; break; }
     }

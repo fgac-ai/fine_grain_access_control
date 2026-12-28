@@ -125,6 +125,10 @@ const clerkHandler = clerkMiddleware(async (auth, req, event) => {
     }
     await auth.protect();
   }
+}, {
+  // Our own Google button, which keeps permissions granted earlier; Clerk's
+  // hosted page drops them (src/app/sign-in/GoogleSignIn.tsx).
+  signInUrl: '/sign-in',
 });
 
 /** Stamp / rotate the second-account markers on a signed-in dashboard response. */

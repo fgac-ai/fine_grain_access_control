@@ -6,6 +6,7 @@ import { pickerRecoveryCopy, pickByNameHint, pickerAccountHint } from "@/lib/pic
 import { TrackedVideoEmbed } from "@/components/TrackedVideoEmbed";
 import { DRIVE_FILE_KINDS, type DriveFileKind } from "@/lib/driveFileKinds";
 import type { ApprovalSearchParams } from "@/lib/approvalLinks";
+import { RestoreDrivePanel } from "./RestoreDrivePanel";
 import { ApproveSubmitButton } from "./ApproveSubmitButton";
 
 const SHEETS_DEMO_EMBED = "https://share.descript.com/embed/Fv9pwXugLUa";
@@ -19,6 +20,8 @@ type FlowState =
   // `cancelled` = the user closed the Picker without a pick; the panel then
   // explains what to look for and offers the Picker again in place.
   | { step: "need_pick"; pickFailed: boolean; cancelled: { attempt: number } | null }
+  // Folder-based Drive access was lost: restore it rather than pick files.
+  | { step: "restore" }
   // User picked file(s) that don't include the id the agent asked for.
   | { step: "substitute"; picked: PickedFile[] };
 
@@ -39,6 +42,8 @@ export function FileApprovalFlow({
   fileId,
   resourceName,
   connectedGoogleEmail,
+  driveScopeLost,
+  returnedFromRestore,
   level,
   approveAction,
 }: {
@@ -48,6 +53,9 @@ export function FileApprovalFlow({
   resourceName: string | null;
   /** Google account whose Drive the Picker lists (Clerk's Google external account); null when unknown. */
   connectedGoogleEmail: string | null;
+  /** The user has folder-based Drive access, but Google's token lost the permission. */
+  driveScopeLost: boolean;
+  returnedFromRestore: boolean;
   /** 'expose' = read grant with an upgrade choice; 'write' = read & write. */
   level: "expose" | "write";
   approveAction: (formData: FormData) => Promise<void>;
@@ -60,23 +68,31 @@ export function FileApprovalFlow({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${verifyPath}?${d.setupIdParam}=${encodeURIComponent(fileId)}&context=link_open`)
-      .then(r => r.json())
-      .then(data => {
+    (async () => {
+      // Right after a restore, Clerk can still serve the old token for a moment.
+      const attempts = returnedFromRestore ? 5 : 1;
+      for (let attempt = 1; ; attempt++) {
+        const res = await fetch(`${verifyPath}?${d.setupIdParam}=${encodeURIComponent(fileId)}&context=link_open`);
+        const data = await res.json();
         if (cancelled) return;
         if (data.state === "ok") {
           setState({ step: "confirm", picked: null, title: data.title ?? null });
+        } else if (data.state === "missing" && attempt < attempts) {
+          await new Promise(r => setTimeout(r, 1500));
+          if (cancelled) return;
+          continue;
         } else if (data.state === "missing") {
-          setState({ step: "need_pick", pickFailed: false, cancelled: null });
+          setState(driveScopeLost ? { step: "restore" } : { step: "need_pick", pickFailed: false, cancelled: null });
         } else {
           // Verification inconclusive (Google hiccup) — don't block the
           // approval; the server falls back to the recovery page if needed.
           setState({ step: "confirm", picked: null, title: null });
         }
-      })
-      .catch(() => { if (!cancelled) setState({ step: "confirm", picked: null, title: null }); });
+        return;
+      }
+    })().catch(() => { if (!cancelled) setState({ step: "confirm", picked: null, title: null }); });
     return () => { cancelled = true; };
-  }, [fileId, verifyPath, d.setupIdParam]);
+  }, [fileId, verifyPath, d.setupIdParam, driveScopeLost, returnedFromRestore]);
 
   const handleFilesPicked = (picked: PickedFile[]) => {
     if (picked.length === 0) {
@@ -120,6 +136,16 @@ export function FileApprovalFlow({
       <p className="text-sm text-muted-foreground" data-testid={`${testPrefix}-flow-checking`}>
         Checking whether Google already shares this {short} with FGAC…
       </p>
+    );
+  }
+
+  if (state.step === "restore") {
+    return (
+      <RestoreDrivePanel
+        short={short}
+        returned={returnedFromRestore}
+        onPickInstead={() => setState({ step: "need_pick", pickFailed: false, cancelled: null })}
+      />
     );
   }
 

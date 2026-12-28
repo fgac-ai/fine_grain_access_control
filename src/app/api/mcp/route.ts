@@ -67,7 +67,7 @@ import {
 } from '@/lib/denialCopy';
 import { TOOL_DEFS, toolAnnotations, type FgacToolDef } from './toolDefs';
 import {
-  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, extractDraftSendInfo, draftSendRecipients,
+  classifyGoogleApiCall, canonicalizeGoogleApiPath, extractSendRecipients, parseToRecipients, extractDraftSendInfo, draftSendRecipients,
   fileApprovalAction, parseDriveFileId, driveFileKindForPath,
   templateGoogleApiPath, rawApiFamily, extractGoogleErrorReason,
   RAW_MODIFY_METHODS, isForwardableGoogleMethod, methodDenial,
@@ -794,6 +794,9 @@ async function sendDenialWithLinks(
 ) {
   const lines = [denial.message];
   addToolCallProps({ denial_code: denial.code });
+  // Unreadable recipients are fixed by the caller, not by a grant: a "send to
+  // anyone" link here would widen the profile and the retry would still fail.
+  if (denial.code === 'recipients_undetermined') return textResult(denial.message);
   // Mint events are buffered until the email outcome is known (they carry
   // notify_status); the catch below flushes whatever was minted before a
   // failure so a shown link is never missing from the funnel.
@@ -3441,14 +3444,19 @@ function registerFgacTools(server: FgacMcpServer) {
 
         // Enforce send whitelist
         const rules = await loadApplicableRules(conn.user.id, resolved.proxyKeyId, resolved.targetEmail);
-        const denial = checkSendWhitelist(rules, [to]);
+        const parsedTo = parseToRecipients(to);
+        if (parsedTo.recipients.length === 0) {
+          addToolCallProps({ denial_code: 'recipients_undetermined' });
+          return textResult('🚫 Could not read every address in `to`, so nothing was sent. Pass plain addresses separated by commas (name@example.com, or Name <name@example.com>), then retry. No approval is needed for this.');
+        }
+        const denial = checkSendWhitelist(rules, parsedTo.recipients);
         if (denial) return sendDenialWithLinks(conn, resolved.proxyKeyId, denial);
 
         // RFC 5322 message via src/lib/mimeText.ts: the plain text plus an HTML
         // alternative generated from it, both quoted-printable. Gmail re-folds
         // text-only bodies at ~72 columns on delivery whatever their encoding,
         // so long paragraphs reached phones ragged; the HTML part survives.
-        const raw = buildTextMessageRaw({ to, subject, body });
+        const raw = buildTextMessageRaw({ to: parsedTo.header, subject, body });
 
         const result = await gmailFetch(resolved.token, resolved.targetEmail, 'messages/send', 'POST', JSON.stringify({ raw }));
         if (!result.ok) return errorResult(result.error);
