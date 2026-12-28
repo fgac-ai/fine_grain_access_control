@@ -15,7 +15,8 @@ import { slugifyProfileLabel } from "@/lib/profileSlugs";
 import type { ApprovalSearchParams, ApprovalPayload } from "@/lib/approvalLinks";
 import { DRIVE_FILE_KINDS, ACTIVE_DRIVE_FILE_KINDS, kindForService, kindForActionType, kindForApprovalAction, type DriveFileKind } from "@/lib/driveFileKinds";
 import { grantActiveForApproval } from "@/lib/approvalGrantState";
-import { lowerDriveSetting } from "@/lib/driveTreeUse";
+import { driveRestoreRequired, lowerDriveSetting } from "@/lib/driveTreeUse";
+import { checkGoogleAccess } from "@/app/dashboard/googleAccess";
 import { maskEmail } from "@/lib/maskEmail";
 import { isDelegateTarget, type DelegationVia } from "@/lib/secondAccount";
 import * as jose from "jose";
@@ -1457,6 +1458,12 @@ async function applyFileGrantApproval(opts: {
   return grantedResult(fileId, describe());
 }
 
+/** Does the signed-in user's live Google token carry full Drive access? Polled by DriveAccessGate right after a restore. */
+export async function hasFullDriveAccess(): Promise<boolean> {
+  const user = await currentUser();
+  return !!user && (await checkGoogleAccess(user)).driveFull;
+}
+
 /**
  * Verify a deterministic approval link and apply exactly the grant it
  * describes.
@@ -1537,6 +1544,21 @@ export async function approveMagicLink(
     linkKind && wantsWrite && p.action === DRIVE_FILE_KINDS[linkKind].approvalActions.expose
       ? DRIVE_FILE_KINDS[linkKind].approvalActions.write
       : p.action;
+
+  // The page shows Restore instead of Approve in this state, but the
+  // permission can also go missing while the page is open. Nothing is written:
+  // the agent would be refused, so "Approved" would be wrong.
+  if (linkKind) {
+    const { getOwnerGoogleToken } = await import("@/lib/driveFileGrantCheck");
+    if (await driveRestoreRequired(dbUser, key.id, () => getOwnerGoogleToken(dbUser.clerkUserId))) {
+      return {
+        ok: false,
+        retryable: true,
+        reason: "Nothing was approved yet, because Google dropped the Drive permission. Restore it first, then approve.",
+      };
+    }
+  }
+
   if (!pickedSheets?.length && await grantActiveForApproval({ ...p, action: effectiveAction }, key.id)) {
     // Replays are counted, not hidden: approval_link_approved fires only when a
     // grant is written, so per-link conversion stays a uniq(request_id) join

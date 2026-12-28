@@ -2,7 +2,8 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { accessRules, keyRuleAssignments, proxyKeys, users } from '@/db/schema';
 import { driveTreeFlagOn } from '@/lib/featureFlags';
-import { accessFromActionType, isAgentCreatedRule, DRIVE_SERVICE } from '@/lib/driveTreeAccess';
+import { DRIVE_FULL_SCOPE, liveTokenScopes } from '@/lib/googleTokenScopes';
+import { accessFromActionType, isAgentCreatedRule, settingsFromRules, DRIVE_SERVICE } from '@/lib/driveTreeAccess';
 
 /** Has this user set up folder-based Drive access on any profile? Then a missing full Drive scope was lost, not never granted. */
 export async function usesDriveTree(userId: string): Promise<boolean> {
@@ -12,6 +13,36 @@ export async function usesDriveTree(userId: string): Promise<boolean> {
   const rules = await db.select().from(accessRules)
     .where(and(eq(accessRules.userId, userId), eq(accessRules.service, DRIVE_SERVICE)));
   return rules.some(r => !isAgentCreatedRule(r));
+}
+
+/**
+ * Does this ONE profile use the Drive tree model: a quick option saved, or any
+ * drive-service setting applying to the key? Then the MCP route refuses every
+ * Drive call on it while the full scope is missing, whatever `drive.file`
+ * still covers. The approve page asks the same question, so it never says
+ * "Approved" for a call that will be refused.
+ */
+export async function driveTreeConfigured(userId: string, proxyKeyId: string): Promise<boolean> {
+  const [key] = await db.select({ driveDefault: proxyKeys.driveDefault }).from(proxyKeys).where(eq(proxyKeys.id, proxyKeyId)).limit(1);
+  if (key?.driveDefault) return true;
+  const rows = await db.select({ rule: accessRules, keyId: keyRuleAssignments.proxyKeyId }).from(accessRules)
+    .leftJoin(keyRuleAssignments, eq(keyRuleAssignments.accessRuleId, accessRules.id))
+    .where(and(eq(accessRules.userId, userId), eq(accessRules.service, DRIVE_SERVICE)));
+  return settingsFromRules(rows.filter(r => r.keyId === null || r.keyId === proxyKeyId).map(r => r.rule)).size > 0;
+}
+
+/**
+ * Would the agent on this profile be refused because Google dropped the full
+ * Drive permission? False when the scopes cannot be read: an unanswered check
+ * must not block an approval.
+ */
+export async function driveRestoreRequired(
+  owner: { id: string; clerkUserId: string; email: string }, proxyKeyId: string, getToken: () => Promise<string | null>,
+): Promise<boolean> {
+  if (!await driveTreeFlagOn(owner) || !await driveTreeConfigured(owner.id, proxyKeyId)) return false;
+  const token = await getToken();
+  const scopes = token ? await liveTokenScopes(token) : null;
+  return scopes !== null && !scopes.includes(DRIVE_FULL_SCOPE);
 }
 
 /**

@@ -550,3 +550,20 @@
   to the profile page; the Block stays and no rule is written
 - A folder's setting never changes through an approval link
 - A user without the Drive tree flag still gets the Picker as before
+
+### A20: With the Drive permission missing, a file Google still shares is not "Approved" either
+- **Fixture:** the A19 state (full `drive` missing, `drive.file` still held), a profile
+  with a Drive quick option or folder setting, and a file `drive.file` still covers:
+  one the agent created, or one picked in the Picker before. Confirm the agent is
+  refused on it with "Drive access needs re-enabling"
+- Open an approval link for that file. **Expected**: **Restore Drive access**, with no
+  Approve button and no "Pick only this … instead"
+- Open a link whose grant is already active. **Expected**: "Already approved, but Drive
+  access is missing" with **Restore Drive access**, not "✓ Already approved"
+- Load the approve page while the permission is present, drop the permission, then press
+  **Approve**. **Expected**: back on the same link with "Nothing was approved yet…" and
+  **Restore Drive access**; no rule is written and no `approval_link_approved` fires
+- After Restore, the browser is back on the same link with a plain **Approve** (or
+  "✓ Already approved"), the notice is gone, and the agent's retry works
+- A profile without any Drive setting keeps the plain **Approve** for such a file, and
+  the agent's retry works, because that profile still runs on per-file access

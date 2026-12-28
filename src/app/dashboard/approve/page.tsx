@@ -14,10 +14,11 @@ import { captureServerEvent } from "@/lib/posthogServer";
 import { approveMagicLink, resolveApprovalLink } from "../actions";
 import { ApproveSubmitButton } from "./ApproveSubmitButton";
 import { SignOutAndReturn } from "./SignOutAndReturn";
+import { DriveAccessGate } from "./DriveAccessGate";
 import { FileApprovalFlow } from "./FileApprovalFlow";
 import { driveTreeFlagOn } from "@/lib/featureFlags";
 import { clerkPrimaryEmail } from "@/lib/clerkPrimaryEmail";
-import { usesDriveTree } from "@/lib/driveTreeUse";
+import { driveTreeConfigured, usesDriveTree } from "@/lib/driveTreeUse";
 import { checkGoogleAccess } from "@/app/dashboard/googleAccess";
 import { ApprovedSettling } from "./ApprovedSettling";
 import { profileDashboardHref } from "@/lib/profileSlugs";
@@ -329,15 +330,57 @@ export default async function ApprovePage({
 
   const dashboardHref = profileDashboardHref(resolved.profileSlug);
 
+  // Per-file approvals (sheets / docs / slides) share one picker-first flow.
+  const fileKind = approvalFileKind(p.action);
+  const fileId = approvalFileId(p);
+  const isFile = !!(fileKind && fileId);
+  const returnedFromRestore = params.drive_scope === "1";
+
+  // The Google account whose Drive the Picker will list — the pick-first
+  // panel names it. Two of this week's abandoned approvals (2026-09-09 review)
+  // were people whose sheet lived in a DIFFERENT Google account than the one
+  // connected to FGAC: the Picker could never show it, they cancelled within
+  // seconds, and nothing on the page said which account it was searching.
+  let connectedGoogleEmail: string | null = null;
+  // Folder-based Drive access set up, but Google's token no longer carries it:
+  // the page then offers to restore it instead of the Picker.
+  let driveScopeLost = false;
+  // …and this link's own profile uses it, so the agent is refused on every
+  // file until it is back, even one Google still shares on its own.
+  let restoreRequired = false;
+  if (isFile) {
+    try {
+      const cu = await currentUser();
+      connectedGoogleEmail = cu?.externalAccounts.find(
+        acc => acc.provider === "oauth_google" || (acc.provider as string) === "google",
+      )?.emailAddress ?? null;
+      if (cu && await driveTreeFlagOn({ clerkUserId: cu.id, email: clerkPrimaryEmail(cu) })) {
+        const profileUsesTree = await driveTreeConfigured(p.userId, p.proxyKeyId);
+        if (profileUsesTree || await usesDriveTree(p.userId)) {
+          const access = await checkGoogleAccess(cu);
+          driveScopeLost = !access.driveFull && !access.disconnected;
+          restoreRequired = driveScopeLost && profileUsesTree;
+        }
+      }
+    } catch { /* copy degrades to "the connected Google account" */ }
+  }
+
   if (resolved.status === "already_granted") {
-    return (
-      <Card dashboardHref={dashboardHref}>
+    const approved = (
+      <>
         <h1 className="mb-2 text-xl font-bold text-success-foreground">✓ Already approved</h1>
         <p className="text-sm text-muted-foreground">
           {describeApproval(p)} — this permission is already active, so there is
           nothing more to do here. The agent can retry its request now. You can
           review or remove the grant any time from your dashboard rules.
         </p>
+      </>
+    );
+    return (
+      <Card dashboardHref={dashboardHref}>
+        {restoreRequired ? (
+          <DriveAccessGate short={DRIVE_FILE_KINDS[fileKind!].shortNoun} returned={returnedFromRestore} alreadyApproved>{approved}</DriveAccessGate>
+        ) : approved}
       </Card>
     );
   }
@@ -388,32 +431,19 @@ export default async function ApprovePage({
     redirect(`/dashboard/approve?result=error&message=${encodeURIComponent(result.reason)}&${q}`);
   }
 
-  // Per-file approvals (sheets / docs / slides) share one picker-first flow.
-  const fileKind = approvalFileKind(p.action);
-  const fileId = approvalFileId(p);
-  const isFile = !!(fileKind && fileId);
-
-  // The Google account whose Drive the Picker will list — the pick-first
-  // panel names it. Two of this week's abandoned approvals (2026-09-09 review)
-  // were people whose sheet lived in a DIFFERENT Google account than the one
-  // connected to FGAC: the Picker could never show it, they cancelled within
-  // seconds, and nothing on the page said which account it was searching.
-  let connectedGoogleEmail: string | null = null;
-  // Folder-based Drive access set up, but Google's token no longer carries it:
-  // the page then offers to restore it instead of the Picker.
-  let driveScopeLost = false;
-  if (isFile) {
-    try {
-      const cu = await currentUser();
-      connectedGoogleEmail = cu?.externalAccounts.find(
-        acc => acc.provider === "oauth_google" || (acc.provider as string) === "google",
-      )?.emailAddress ?? null;
-      if (cu && await driveTreeFlagOn({ clerkUserId: cu.id, email: clerkPrimaryEmail(cu) }) && await usesDriveTree(p.userId)) {
-        const access = await checkGoogleAccess(cu);
-        driveScopeLost = !access.driveFull && !access.disconnected;
-      }
-    } catch { /* copy degrades to "the connected Google account" */ }
-  }
+  const fileFlow = isFile ? (
+    <FileApprovalFlow
+      link={link}
+      kind={fileKind!}
+      fileId={fileId!}
+      resourceName={p.resourceName || null}
+      connectedGoogleEmail={connectedGoogleEmail}
+      driveScopeLost={driveScopeLost}
+      returnedFromRestore={returnedFromRestore}
+      level={p.action.endsWith("_write") ? "write" : "expose"}
+      approveAction={approve}
+    />
+  ) : null;
 
   return (
     <Card dashboardHref={dashboardHref}>
@@ -430,17 +460,9 @@ export default async function ApprovePage({
         </div>
       )}
       {isFile ? (
-        <FileApprovalFlow
-          link={link}
-          kind={fileKind!}
-          fileId={fileId!}
-          resourceName={p.resourceName || null}
-          connectedGoogleEmail={connectedGoogleEmail}
-          driveScopeLost={driveScopeLost}
-          returnedFromRestore={params.drive_scope === "1"}
-          level={p.action.endsWith("_write") ? "write" : "expose"}
-          approveAction={approve}
-        />
+        restoreRequired ? (
+          <DriveAccessGate short={DRIVE_FILE_KINDS[fileKind!].shortNoun} returned={returnedFromRestore}>{fileFlow}</DriveAccessGate>
+        ) : fileFlow
       ) : (
         <form action={approve} className="flex flex-col gap-4">
           <input type="hidden" name="a" value={link.a} />
