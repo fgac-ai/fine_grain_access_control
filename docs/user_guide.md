@@ -185,7 +185,9 @@ Any folder or file can be set to **Read**, **Write** or **Block**, or left on
 folder shows that chain as a breadcrumb; searching finds folders and files
 anywhere in your Drive with their path. Blocked files are invisible to the
 agent, reads included. Settings you made earlier through the Picker or an
-approval link keep working as per-file settings.
+approval link keep working as per-file settings. **Show only items with a setting** lists every one
+of them under its folders, including files the agent created, and names any your
+Google account can no longer open.
 
 ---
 
