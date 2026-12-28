@@ -84,6 +84,7 @@ import {
 } from '@/lib/googleTokenFailure';
 import { liveTokenScopes, reconcileScopes } from '@/lib/googleTokenScopes';
 import { driveTreeFlagOn } from '@/lib/featureFlags';
+import { driveTreeConfigured } from '@/lib/driveTreeUse';
 import { agentCreatedGrant, agentCreatedRuleName } from '@/lib/agentCreatedFiles';
 import {
   resolveDriveTreeAccess, effectiveDriveAccess, settingsFromRules, normalizeDriveDefault, driveDefaultLabel,
@@ -2478,14 +2479,6 @@ async function notifyOwnerOfMissingScope(
  * gmailScopeDenial above. Applied by every typed per-file tool (sheets_*,
  * docs_*, comments_*) and by non-Gmail raw google_api_get/modify calls.
  */
-/** Does this profile use the Drive tree model: a quick option saved, or any drive-service setting applying to the key? */
-async function driveTreeConfigured(userId: string, proxyKeyId: string): Promise<boolean> {
-  const key = await db.select({ driveDefault: proxyKeys.driveDefault }).from(proxyKeys).where(eq(proxyKeys.id, proxyKeyId)).then(r => r[0]);
-  if (key?.driveDefault) return true;
-  const { settings } = await loadDriveTreeSettings(userId, proxyKeyId);
-  return [...settings.values()].some(list => list.some(s => s.source === 'drive'));
-}
-
 /**
  * A flagged user whose profile uses the Drive tree model, but whose live
  * token no longer carries the full `drive` scope: a plain Google sign-in, or

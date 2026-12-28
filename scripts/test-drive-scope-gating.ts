@@ -29,6 +29,7 @@ const SYMBOL = 'DRIVE_FULL_SCOPE';
 
 /** Files allowed to name the full scope at all (readers + requesters). */
 const READERS = new Set([
+  'src/lib/driveTreeUse.ts', // compares the live token's scopes before an approval; requests nothing
   'src/lib/googleTokenScopes.ts',        // verdicts from tokeninfo
   'src/app/dashboard/googleAccess.ts',   // dashboard access state
   'src/app/dashboard/googleReconnect.ts',// exports the constant; default request stays drive.file
@@ -118,8 +119,19 @@ console.log('the approve page and the sign-in page');
 const page = readFileSync(join(ROOT, 'app/dashboard/approve/page.tsx'), 'utf8');
 const flow = readFileSync(join(ROOT, 'app/dashboard/approve/FileApprovalFlow.tsx'), 'utf8');
 check('approve page offers the Drive restore only behind the flag and to Drive tree users',
-  /if \(cu && await driveTreeFlagOn\([^;]*?await usesDriveTree\(p\.userId\)\) \{\s*const access = await checkGoogleAccess\(cu\);\s*driveScopeLost = /.test(page)
+  /await driveTreeFlagOn\([^;]*?\)\) \{\s*const profileUsesTree = await driveTreeConfigured\(p\.userId, p\.proxyKeyId\);\s*if \(profileUsesTree \|\| await usesDriveTree\(p\.userId\)\) \{\s*const access = await checkGoogleAccess\(cu\);\s*driveScopeLost = /.test(page)
   && page.match(/driveScopeLost = /g)?.length === 2);
+check('a profile the agent is refused on shows Restore, not Approve or "Already approved"',
+  page.includes('restoreRequired = driveScopeLost && profileUsesTree') && page.match(/restoreRequired \? \(\s*<DriveAccessGate /g)?.length === 2);
+const mcpRoute = readFileSync(join(ROOT, 'app/api/mcp/route.ts'), 'utf8');
+check('the approve page and the MCP refusal share one profile test',
+  mcpRoute.includes("import { driveTreeConfigured } from '@/lib/driveTreeUse'") && !mcpRoute.includes('function driveTreeConfigured'));
+const actions = readFileSync(join(ROOT, 'app/dashboard/actions.ts'), 'utf8');
+const approveFn = actions.slice(actions.indexOf('export async function approveMagicLink'));
+check('submitting with the scope lost writes nothing',
+  approveFn.indexOf('driveRestoreRequired(') > 0
+  && approveFn.indexOf('driveRestoreRequired(') < approveFn.indexOf('grantActiveForApproval(')
+  && approveFn.indexOf('driveRestoreRequired(') < approveFn.indexOf('applyFileGrantApproval('));
 check('the restore panel is reached only when the scope was lost', flow.includes('driveScopeLost ? { step: "restore" }') && flow.match(/\{ step: "restore" \}/g)?.length === 2);
 const signIn = readFileSync(join(ROOT, 'app/sign-in/GoogleSignIn.tsx'), 'utf8');
 check('the sign-in page asks for no extra scope and keeps earlier ones', signIn.includes('withGrantedScopes(google') && !/additionalScopes|additionalOAuthScopes|googleapis\.com\/auth/.test(signIn));
